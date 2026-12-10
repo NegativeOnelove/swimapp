@@ -1916,6 +1916,65 @@
       renderAddModalBody();
     }
 
+    function buildClientChipsHTML(category, rawQuery) {
+      const q = (rawQuery || '').trim().toLowerCase();
+      // For group input with comma-separated names, filter by the last token being typed
+      const filterTerm = category === 'group' && q.includes(',')
+        ? q.split(',').pop().trim()
+        : q;
+
+      const oneOffs = getOneOffClients(category).filter(c =>
+        !filterTerm || (c.client || '').trim().toLowerCase().startsWith(filterTerm)
+      );
+      const blocks = state.blocks.filter(b =>
+        b.category === category &&
+        (!filterTerm || (b.client || '').trim().toLowerCase().startsWith(filterTerm))
+      );
+
+      if (oneOffs.length === 0 && blocks.length === 0) {
+        if (filterTerm) {
+          return `<span class="text-[11px] text-slate-500 py-1">Совпадений нет — будет добавлен новый клиент</span>`;
+        }
+        return '';
+      }
+
+      const currentVal = (category === 'pt' ? state.modalClientInput : state.modalGroupClientInput || '').trim().toLowerCase();
+
+      // Pinned first: разовые (one-off) clients, then active block clients
+      const oneOffHTML = oneOffs.map(c => {
+        const isSel = !state.modalSelectedBlockId && currentVal === c.client.trim().toLowerCase();
+        return `
+          <button type="button" onclick="selectOneOffClientInAddModal('${escapeJS(c.client)}', '${escapeJS(c.lastPtType)}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-amber-400 text-[#0b1120] border-amber-400' : 'bg-[#0b1120] border-[#1e2d4a] text-amber-300/90'}">
+            ${escapeHTML(c.client)} · разовый
+          </button>
+        `;
+      }).join('');
+
+      const blocksHTML = blocks.map(b => {
+        const st = getBlockStats(b);
+        const isSel = state.modalSelectedBlockId === b.id;
+        return `
+          <button type="button" onclick="selectBlockInAddModal('${b.id}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-sky-300'}">
+            ${escapeHTML(b.client)} (${st.remaining}/${st.total})
+          </button>
+        `;
+      }).join('');
+
+      return oneOffHTML + blocksHTML;
+    }
+
+    function onModalClientInput(category, val) {
+      if (category === 'pt') {
+        state.modalClientInput = val;
+      } else {
+        state.modalGroupClientInput = val;
+      }
+      const chipsEl = document.getElementById(category === 'pt' ? 'pt-client-chips' : 'gr-client-chips');
+      if (chipsEl) {
+        chipsEl.innerHTML = buildClientChipsHTML(category, val);
+      }
+    }
+
     function renderAddModalBody() {
       const body = document.getElementById('add-modal-body');
 
@@ -1941,34 +2000,6 @@
         const hasQuickClients = ptBlocks.length > 0 || oneOffs.length > 0;
 
         body.innerHTML = `
-          ${hasQuickClients ? `
-            <div>
-              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Клиенты (блоки и разовые)</label>
-              <div class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
-                <button type="button" onclick="selectBlockInAddModal('')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${!state.modalSelectedBlockId && !state.modalClientInput ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
-                  + Новый
-                </button>
-                ${ptBlocks.map(b => {
-                  const st = getBlockStats(b);
-                  const isSel = state.modalSelectedBlockId === b.id;
-                  return `
-                    <button type="button" onclick="selectBlockInAddModal('${b.id}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-sky-300'}">
-                      ${escapeHTML(b.client)} (${st.remaining}/${st.total})
-                    </button>
-                  `;
-                }).join('')}
-                ${oneOffs.map(c => {
-                  const isSel = !state.modalSelectedBlockId && state.modalClientInput.trim().toLowerCase() === c.client.toLowerCase();
-                  return `
-                    <button type="button" onclick="selectOneOffClientInAddModal('${escapeJS(c.client)}', '${escapeJS(c.lastPtType)}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-amber-400 text-[#0b1120] border-amber-400' : 'bg-[#0b1120] border-[#1e2d4a] text-amber-300/90'}">
-                      ${escapeHTML(c.client)} · разовый
-                    </button>
-                  `;
-                }).join('')}
-              </div>
-            </div>
-          ` : ''}
-
           ${selectedBlk ? `
             <div class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-between gap-2">
               <div class="min-w-0">
@@ -1980,8 +2011,13 @@
             </div>
           ` : `
             <div>
-              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия клиента</label>
-              <input id="inp-pt-client" type="text" value="${escapeHTML(state.modalClientInput)}" oninput="state.modalClientInput=this.value;" placeholder="Например: Смирнов" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия и имя клиента</label>
+              <input id="inp-pt-client" type="text" autocomplete="off" value="${escapeHTML(state.modalClientInput)}" oninput="onModalClientInput('pt', this.value)" placeholder="Например: Морозов Артём" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
+              ${hasQuickClients ? `
+                <div id="pt-client-chips" class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto mt-2 pr-1">
+                  ${buildClientChipsHTML('pt', state.modalClientInput)}
+                </div>
+              ` : ''}
             </div>
 
             <div>
@@ -2031,34 +2067,6 @@
         const hasQuickClients = grBlocks.length > 0 || oneOffs.length > 0;
 
         body.innerHTML = `
-          ${hasQuickClients ? `
-            <div>
-              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Участники Фан-клуба (блоки и разовые)</label>
-              <div class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
-                <button type="button" onclick="selectBlockInAddModal('')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${!state.modalSelectedBlockId && !state.modalGroupClientInput ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
-                  + Новый
-                </button>
-                ${grBlocks.map(b => {
-                  const st = getBlockStats(b);
-                  const isSel = state.modalSelectedBlockId === b.id;
-                  return `
-                    <button type="button" onclick="selectBlockInAddModal('${b.id}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-cyan-300'}">
-                      ${escapeHTML(b.client)} (${st.remaining}/${st.total})
-                    </button>
-                  `;
-                }).join('')}
-                ${oneOffs.map(c => {
-                  const isSel = !state.modalSelectedBlockId && state.modalGroupClientInput.trim().toLowerCase() === c.client.toLowerCase();
-                  return `
-                    <button type="button" onclick="selectOneOffClientInAddModal('${escapeJS(c.client)}', '')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-amber-400 text-[#0b1120] border-amber-400' : 'bg-[#0b1120] border-[#1e2d4a] text-amber-300/90'}">
-                      ${escapeHTML(c.client)} · разовый
-                    </button>
-                  `;
-                }).join('')}
-              </div>
-            </div>
-          ` : ''}
-
           ${selectedBlk ? `
             <div class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-between gap-2">
               <div class="min-w-0">
@@ -2070,8 +2078,13 @@
             </div>
           ` : `
             <div>
-              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия (можно нескольких через запятую)</label>
-              <input id="inp-gr-client" type="text" value="${escapeHTML(state.modalGroupClientInput)}" oninput="state.modalGroupClientInput=this.value;" placeholder="Иванов, Сидоров" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия и имя клиента (можно через запятую)</label>
+              <input id="inp-gr-client" type="text" autocomplete="off" value="${escapeHTML(state.modalGroupClientInput)}" oninput="onModalClientInput('group', this.value)" placeholder="Иванов Иван, Сидоров Пётр" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
+              ${hasQuickClients ? `
+                <div id="gr-client-chips" class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto mt-2 pr-1">
+                  ${buildClientChipsHTML('group', state.modalGroupClientInput)}
+                </div>
+              ` : ''}
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-400 mb-1.5">Тариф Фан-клуб (45 мин, за 1 чел)</label>

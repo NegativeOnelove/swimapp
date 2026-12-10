@@ -1,0 +1,2326 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SwimCoach — Учёт тренировок</title>
+  <!-- Telegram WebApp SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+    body {
+      background-color: #0b1120;
+      color: #f1f5f9;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overscroll-behavior-y: none;
+    }
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e2d4a;
+      border-radius: 999px;
+    }
+    .accordion-content {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .accordion-content.open {
+      grid-template-rows: 1fr;
+    }
+    .accordion-inner {
+      overflow: hidden;
+    }
+    @keyframes slideUp {
+      from { transform: translateY(100%); opacity: 0.5; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .sheet-animate {
+      animation: slideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes toastIn {
+      from { transform: translate(-50%, -20px); opacity: 0; }
+      to { transform: translate(-50%, 0); opacity: 1; }
+    }
+    .toast-animate {
+      animation: toastIn 0.22s ease-out forwards;
+    }
+    .pb-safe {
+      padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    }
+  </style>
+</head>
+<body class="min-h-screen flex justify-center bg-[#060a14]">
+
+  <!-- Main Mobile Container -->
+  <div id="app" class="w-full max-w-[480px] min-h-screen bg-[#0b1120] relative flex flex-col shadow-2xl shadow-black/60">
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] w-[90%] max-w-[420px] pointer-events-none"></div>
+
+    <!-- Main Scrollable Content -->
+    <main id="main-content" class="flex-1 overflow-y-auto pb-24 px-3.5 pt-3">
+      <!-- Dynamic Tab Content Rendered Here -->
+    </main>
+
+    <!-- Fixed Bottom Navigation Bar (3 Tabs) -->
+    <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] bg-[#0f172a]/95 backdrop-blur-lg border-t border-[#1e2d4a] z-40 px-2 pt-2 pb-safe">
+      <div class="grid grid-cols-3 gap-1">
+        <!-- Tab 1: Days -->
+        <button onclick="switchTab('days')" id="nav-days" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl transition-all">
+          <div class="relative">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <rect x="3" y="4" width="18" height="18" rx="3" ry="3"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+          </div>
+          <span class="text-[11px] font-semibold mt-1">Дни</span>
+        </button>
+
+        <!-- Tab 2: Pending / Blocks -->
+        <button onclick="switchTab('pending')" id="nav-pending" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl transition-all">
+          <div class="relative">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path>
+              <rect x="9" y="3" width="6" height="4" rx="1"></rect>
+              <path d="M9 14l2 2 4-4"></path>
+            </svg>
+            <span id="pending-badge" class="hidden absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-[#0b1120] text-[10px] font-extrabold flex items-center justify-center shadow-md shadow-amber-500/30">0</span>
+          </div>
+          <span class="text-[11px] font-semibold mt-1">Не снятые</span>
+        </button>
+
+        <!-- Tab 3: Profile -->
+        <button onclick="switchTab('profile')" id="nav-profile" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl transition-all">
+          <div class="relative">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+          </div>
+          <span class="text-[11px] font-semibold mt-1">Мой профиль</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Bottom Sheet Modal: Add Entry -->
+    <div id="add-modal" class="hidden fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm">
+      <div class="w-full max-w-[480px] bg-[#131c31] border-t border-[#1e2d4a] rounded-t-3xl max-h-[92vh] flex flex-col sheet-animate">
+        <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-[#1e2d4a]">
+          <div>
+            <h3 class="text-base font-bold text-white">Добавить запись</h3>
+            <p id="modal-date-label" class="text-xs text-sky-400 font-medium mt-0.5"></p>
+          </div>
+          <button onclick="closeAddModal()" class="w-8 h-8 rounded-full bg-[#1e2d4a] text-slate-300 flex items-center justify-center">✕</button>
+        </div>
+
+        <!-- Category Tabs -->
+        <div class="px-4 pt-3 pb-2">
+          <div class="grid grid-cols-4 gap-1.5 bg-[#0b1120] p-1 rounded-2xl border border-[#1e2d4a]">
+            <button onclick="setAddCategory('pt')" id="cat-btn-pt" class="cat-tab py-2 rounded-xl text-xs font-bold transition">ПТ</button>
+            <button onclick="setAddCategory('group')" id="cat-btn-group" class="cat-tab py-2 rounded-xl text-xs font-bold transition">Группа</button>
+            <button onclick="setAddCategory('duty')" id="cat-btn-duty" class="cat-tab py-2 rounded-xl text-xs font-bold transition">Дежурство</button>
+            <button onclick="setAddCategory('fixed')" id="cat-btn-fixed" class="cat-tab py-2 rounded-xl text-xs font-bold transition">Доп.</button>
+          </div>
+        </div>
+
+        <div id="add-modal-body" class="px-5 py-3 overflow-y-auto flex-1 space-y-4">
+          <!-- Rendered by JS -->
+        </div>
+
+        <div class="px-5 pt-3 pb-safe border-t border-[#1e2d4a] bg-[#131c31]">
+          <button onclick="submitAddEntry()" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-sky-500 text-[#0b1120] font-extrabold text-sm shadow-lg shadow-cyan-500/25 active:scale-[0.98] transition">
+            Сохранить запись
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Sheet Modal: Create / Renew Block -->
+    <div id="block-modal" class="hidden fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm">
+      <div class="w-full max-w-[480px] bg-[#131c31] border-t border-[#1e2d4a] rounded-t-3xl max-h-[92vh] flex flex-col sheet-animate">
+        <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-[#1e2d4a]">
+          <div>
+            <h3 id="block-modal-title" class="text-base font-bold text-white">Новый блок тренировок</h3>
+            <p class="text-xs text-slate-400 mt-0.5">Учёт остатка занятий по клиенту</p>
+          </div>
+          <button onclick="closeBlockModal()" class="w-8 h-8 rounded-full bg-[#1e2d4a] text-slate-300 flex items-center justify-center">✕</button>
+        </div>
+
+        <div id="block-modal-body" class="px-5 py-4 overflow-y-auto flex-1 space-y-4">
+          <!-- Rendered by JS -->
+        </div>
+
+        <div class="px-5 pt-3 pb-safe border-t border-[#1e2d4a] bg-[#131c31]">
+          <button onclick="submitNewBlock()" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-sky-500 text-[#0b1120] font-extrabold text-sm shadow-lg shadow-cyan-500/25 active:scale-[0.98] transition">
+            Создать блок
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Settings (Price & %) -->
+    <div id="settings-modal" class="hidden fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm">
+      <div class="w-full max-w-[480px] bg-[#131c31] border-t border-[#1e2d4a] rounded-t-3xl max-h-[92vh] flex flex-col sheet-animate">
+        <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-[#1e2d4a]">
+          <div>
+            <h3 class="text-base font-bold text-white">Настройки прайса и %</h3>
+            <p class="text-xs text-slate-400 mt-0.5">Изменения сразу пересчитают профиль</p>
+          </div>
+          <button onclick="closeSettingsModal()" class="w-8 h-8 rounded-full bg-[#1e2d4a] text-slate-300 flex items-center justify-center">✕</button>
+        </div>
+        <div id="settings-modal-body" class="px-5 py-4 overflow-y-auto flex-1 space-y-5">
+          <!-- Rendered by JS -->
+        </div>
+        <div class="px-5 pt-3 pb-safe border-t border-[#1e2d4a] flex gap-2">
+          <button onclick="resetDefaultSettings()" class="px-4 py-3.5 rounded-2xl bg-[#1e2d4a] text-slate-300 font-semibold text-xs active:scale-[0.98] transition">
+            Сброс
+          </button>
+          <button onclick="saveSettingsFromModal()" class="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-sky-500 text-[#0b1120] font-extrabold text-sm shadow-lg shadow-cyan-500/25 active:scale-[0.98] transition">
+            Сохранить настройки
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Confirmation Dialog -->
+    <div id="confirm-modal" class="hidden fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-sm px-5">
+      <div class="w-full max-w-[360px] bg-[#131c31] border border-[#1e2d4a] rounded-3xl p-5 shadow-2xl">
+        <h3 id="confirm-title" class="text-base font-bold text-white">Подтверждение</h3>
+        <p id="confirm-text" class="text-sm text-slate-300 mt-2 leading-relaxed"></p>
+        <div class="grid grid-cols-2 gap-2.5 mt-5">
+          <button onclick="closeConfirmModal()" class="py-3 rounded-2xl bg-[#1e2d4a] text-slate-200 font-semibold text-sm active:scale-95 transition">Отмена</button>
+          <button id="confirm-ok-btn" class="py-3 rounded-2xl bg-rose-500 text-white font-bold text-sm active:scale-95 transition">Подтвердить</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Import JSON -->
+    <div id="import-modal" class="hidden fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm px-4">
+      <div class="w-full max-w-[400px] bg-[#131c31] border border-[#1e2d4a] rounded-3xl p-5 shadow-2xl">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-base font-bold text-white">Импорт резервной копии</h3>
+          <button onclick="closeImportModal()" class="w-7 h-7 rounded-full bg-[#1e2d4a] text-slate-300 text-xs flex items-center justify-center">✕</button>
+        </div>
+        <p class="text-xs text-slate-400 mb-3">Вставьте ранее скопированный JSON-код резервной копии:</p>
+        <textarea id="import-json-input" rows="6" placeholder='{"entries": [...], "blocks": [...], "settings": {...}}' class="w-full rounded-2xl bg-[#0b1120] border border-[#1e2d4a] p-3 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500"></textarea>
+        <div class="grid grid-cols-2 gap-2.5 mt-4">
+          <button onclick="closeImportModal()" class="py-3 rounded-2xl bg-[#1e2d4a] text-slate-200 font-semibold text-sm">Отмена</button>
+          <button onclick="performImportJSON()" class="py-3 rounded-2xl bg-cyan-500 text-[#0b1120] font-extrabold text-sm">Загрузить</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. TELEGRAM WEBAPP INITIALIZATION
+    // =========================================================================
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) {
+      try {
+        tg.ready();
+        tg.expand();
+        if (tg.setHeaderColor) tg.setHeaderColor('#0b1120');
+        if (tg.setBackgroundColor) tg.setBackgroundColor('#0b1120');
+      } catch (e) {
+        console.warn('Telegram WebApp init warning:', e);
+      }
+    }
+
+    function haptic(type = 'light') {
+      try {
+        if (tg && tg.HapticFeedback) {
+          if (type === 'success') tg.HapticFeedback.notificationOccurred('success');
+          else if (type === 'warning') tg.HapticFeedback.notificationOccurred('warning');
+          else tg.HapticFeedback.impactOccurred(type);
+        }
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // 2. DEFAULT PRICE LIST & SETTINGS
+    // =========================================================================
+    const STORAGE_KEY = 'swimcoach_app_v2';
+
+    function getDefaultSettings() {
+      return {
+        scaleMode: 'threshold', // 'threshold' (от всей суммы) | 'stepped' (по ступеням)
+        tiers: {
+          t1: 40000,
+          t2: 80000,
+          p1: 40, // 0 - 40 000
+          p2: 45, // 40 001 - 80 000
+          p3: 50  // > 80 000
+        },
+        fixedRates: {
+          duty: 65,     // Дежурство за 1 час (чистыми)
+          smart: 500,   // Смарт за занятие (чистыми)
+          aqua: 500,    // Аквааэробика за занятие (чистыми)
+          kasatki: 400, // Касатки за занятие (чистыми)
+        },
+        ptTypes: {
+          pt_swim_60: {
+            name: 'ПТ плавание (60 мин)',
+            short: 'ПТ 60 мин',
+            packages: { 1: 1600, 5: 7600, 10: 14800, 15: 21600 }
+          },
+          split_swim_55: {
+            name: 'Сплит плавание (2 чел / 55 мин)',
+            short: 'Сплит 55 мин',
+            packages: { 1: 2250, 5: 10700, 10: 20800, 15: 30400 }
+          },
+          pt_beginner_60: {
+            name: 'ПТ для начинающих (60 мин)',
+            short: 'Начинающие 60м',
+            packages: { 5: 6400, 10: 12800 }
+          },
+          pt_kids_45: {
+            name: 'ПТ для детей (45 мин)',
+            short: 'Дети 45 мин',
+            packages: { 1: 1300, 5: 6200, 10: 12000, 15: 17500 }
+          },
+          split_kids_45: {
+            name: 'Сплит для детей (2 чел / 45 мин)',
+            short: 'Сплит дети 45м',
+            packages: { 1: 1900, 5: 9000, 10: 17500, 15: 25600 }
+          },
+          pt_aqua_55: {
+            name: 'ПТ аква (55 мин)',
+            short: 'ПТ аква 55м',
+            packages: { 1: 1900, 5: 9000, 10: 17500, 15: 25600 }
+          },
+          pt_baby_30: {
+            name: 'Детская ПТ МАЛЮТКА до 3 лет (30 мин)',
+            short: 'Малютка 30 мин',
+            packages: { 1: 1200, 5: 5700, 10: 11100, 15: 16200 }
+          }
+        },
+        groupPackages: {
+          1: 500,
+          8: 3500,
+          12: 4800,
+          16: 6000
+        }
+      };
+    }
+
+    function getPerSessionPrice(total, pkgCount) {
+      if (!pkgCount || pkgCount <= 0) return 0;
+      return Math.round((total / pkgCount) * 10) / 10;
+    }
+
+    // =========================================================================
+    // 3. DATE & FORMAT HELPERS
+    // =========================================================================
+    const WEEKDAYS_FULL = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
+    const WEEKDAYS_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+    const MONTHS_NOM = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+    const MONTHS_GEN = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+
+    function toISODate(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function parseISODate(str) {
+      const [y, m, d] = str.split('-').map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    function getMondayOfWeek(date) {
+      const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      const day = d.getDay();
+      const diff = day === 0 ? -6 : 1 - day;
+      d.setDate(d.getDate() + diff);
+      return d;
+    }
+
+    function addDays(date, days) {
+      const d = new Date(date);
+      d.setDate(d.getDate() + days);
+      return d;
+    }
+
+    function formatShortDate(isoStr) {
+      const d = parseISODate(isoStr);
+      return `${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`;
+    }
+
+    function formatMoney(num) {
+      const rounded = Math.round(num || 0);
+      return rounded.toLocaleString('ru-RU') + ' ₽';
+    }
+
+    function uid() {
+      return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    }
+
+    // =========================================================================
+    // 4. APPLICATION STATE & STORAGE
+    // =========================================================================
+    const todayISO = toISODate(new Date());
+
+    let state = {
+      activeTab: 'days',            // 'days' | 'pending' | 'profile'
+      pendingSubTab: 'deduct',      // 'deduct' | 'unpaid' | 'blocks'
+      blockSearch: '',
+      weekStart: getMondayOfWeek(new Date()),
+      expandedDays: { [todayISO]: true },
+      profileMonth: {
+        year: new Date().getFullYear(),
+        month: new Date().getMonth()
+      },
+      recentlyDeductedOpen: false,
+      recentlyDeductedIds: [],
+      expandedClients: {},
+      settings: getDefaultSettings(),
+      blocks: [],
+      entries: [],
+      // Add Entry Modal state
+      modalDate: todayISO,
+      modalCategory: 'pt',
+      modalSelectedBlockId: '',     // '' means create new client/block
+      modalPtType: 'pt_swim_60',
+      modalPtPkg: 10,
+      modalGroupPkg: 8,
+      modalFixedType: 'smart',
+      // New/Renew Block Modal state
+      blockModalCategory: 'pt',
+      blockModalPtType: 'pt_swim_60',
+      blockModalPkg: 10,
+      blockModalClientPreset: ''
+    };
+
+    function createDemoData() {
+      const now = new Date();
+      const mon = getMondayOfWeek(now);
+      const d0 = toISODate(mon);
+      const d1 = toISODate(addDays(mon, 1));
+      const dToday = toISODate(now);
+      // One entry in previous month to showcase "All-time earnings"
+      const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 15);
+      const dPrev = toISODate(prevMonthDate);
+
+      const b1 = {
+        id: 'demo_blk_1',
+        client: 'Иванов',
+        category: 'pt',
+        ptType: 'pt_swim_60',
+        total: 10,
+        initialUsed: 2,
+        pricePerSession: 1480,
+        createdAt: dPrev,
+        isDemo: true
+      };
+      const b2 = {
+        id: 'demo_blk_2',
+        client: 'Петрова',
+        category: 'pt',
+        ptType: 'pt_kids_45',
+        total: 5,
+        initialUsed: 3,
+        pricePerSession: 1240,
+        createdAt: d0,
+        isDemo: true
+      };
+      const b3 = {
+        id: 'demo_blk_3',
+        client: 'Сидоров',
+        category: 'group',
+        ptType: null,
+        total: 8,
+        initialUsed: 4,
+        pricePerSession: 437.5,
+        createdAt: d0,
+        isDemo: true
+      };
+
+      const entries = [
+        // Previous month (for all-time stats demo)
+        {
+          id: uid(), date: dPrev, category: 'pt', client: 'Иванов', blockId: b1.id,
+          ptType: 'pt_swim_60', pkg: 10, price: 1480, deducted: true, paid: true, isDemo: true
+        },
+        {
+          id: uid(), date: dPrev, category: 'fixed', fixedType: 'aqua',
+          qty: 2, price: 1000, deducted: true, paid: true, isDemo: true
+        },
+        // Current week
+        {
+          id: uid(), date: d0, category: 'pt', client: 'Иванов', blockId: b1.id,
+          ptType: 'pt_swim_60', pkg: 10, price: 1480, deducted: true, paid: true, isDemo: true
+        },
+        {
+          id: uid(), date: d1, category: 'fixed', fixedType: 'smart',
+          qty: 1, price: 500, deducted: true, paid: true, isDemo: true
+        },
+        {
+          id: uid(), date: dToday, category: 'pt', client: 'Иванов', blockId: b1.id,
+          ptType: 'pt_swim_60', pkg: 10, price: 1480, deducted: false, paid: true, isDemo: true
+        },
+        {
+          id: uid(), date: dToday, category: 'pt', client: 'Петрова', blockId: b2.id,
+          ptType: 'pt_kids_45', pkg: 5, price: 1240, deducted: false, paid: false, isDemo: true
+        },
+        {
+          id: uid(), date: dToday, category: 'group', client: 'Сидоров', blockId: b3.id,
+          pkg: 8, price: 437.5, deducted: false, paid: true, isDemo: true
+        },
+        {
+          id: uid(), date: dToday, category: 'duty', hours: 3,
+          price: 195, deducted: false, paid: true, isDemo: true
+        }
+      ];
+
+      return { blocks: [b1, b2, b3], entries };
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed.settings) {
+            const def = getDefaultSettings();
+            state.settings = Object.assign(def, parsed.settings);
+            state.settings.tiers = Object.assign(def.tiers, parsed.settings.tiers || {});
+            state.settings.fixedRates = Object.assign(def.fixedRates, parsed.settings.fixedRates || {});
+          }
+          if (Array.isArray(parsed.blocks)) state.blocks = parsed.blocks;
+          if (Array.isArray(parsed.entries)) state.entries = parsed.entries;
+          return;
+        }
+      } catch (e) {
+        console.error('Failed to load state:', e);
+      }
+      // First launch: seed demo data
+      const demo = createDemoData();
+      state.blocks = demo.blocks;
+      state.entries = demo.entries;
+      saveState();
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          settings: state.settings,
+          blocks: state.blocks,
+          entries: state.entries
+        }));
+      } catch (e) {
+        console.error('Failed to save state:', e);
+      }
+    }
+
+    // =========================================================================
+    // 5. TOAST & CONFIRMATION HELPERS
+    // =========================================================================
+    let toastTimer = null;
+    function showToast(msg, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        info: 'bg-[#1e2d4a] border-cyan-500/40 text-sky-100',
+        success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
+        warning: 'bg-amber-950/95 border-amber-500/50 text-amber-200',
+        error: 'bg-rose-950/95 border-rose-500/50 text-rose-200'
+      };
+      container.innerHTML = `
+        <div class="toast-animate px-4 py-3 rounded-2xl border shadow-xl text-xs font-semibold text-center ${colors[type] || colors.info}">
+          ${msg}
+        </div>
+      `;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { container.innerHTML = ''; }, 2400);
+    }
+
+    let confirmCallback = null;
+    function openConfirmModal(title, text, onConfirm, okText = 'Подтвердить', okColor = 'bg-rose-500') {
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-text').textContent = text;
+      const okBtn = document.getElementById('confirm-ok-btn');
+      okBtn.textContent = okText;
+      okBtn.className = `py-3 rounded-2xl ${okColor} text-white font-bold text-sm active:scale-95 transition`;
+      confirmCallback = onConfirm;
+      okBtn.onclick = () => {
+        closeConfirmModal();
+        if (confirmCallback) confirmCallback();
+      };
+      document.getElementById('confirm-modal').classList.remove('hidden');
+    }
+
+    function closeConfirmModal() {
+      document.getElementById('confirm-modal').classList.add('hidden');
+      confirmCallback = null;
+    }
+
+    // =========================================================================
+    // 6. BLOCK STATS & FINANCIAL CALCULATIONS
+    // =========================================================================
+    function getBlockStats(block) {
+      if (!block) return null;
+      const linked = state.entries.filter(e => e.blockId === block.id);
+      const deductedCount = linked.filter(e => e.deducted).length;
+      const pendingCount = linked.filter(e => !e.deducted).length;
+      const initUsed = Number(block.initialUsed) || 0;
+      const usedTotal = initUsed + linked.length;
+      const remaining = Math.max(0, (Number(block.total) || 1) - usedTotal);
+      return {
+        total: Number(block.total) || 1,
+        initUsed,
+        deductedCount,
+        pendingCount,
+        usedTotal,
+        remaining
+      };
+    }
+
+    function getBlockBadgeHTML(blockId) {
+      if (!blockId) return '';
+      const blk = state.blocks.find(b => b.id === blockId);
+      if (!blk) return '';
+      const st = getBlockStats(blk);
+      if (st.remaining === 0) {
+        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] font-bold">🎟 Блок закончился (0/${st.total})</span>`;
+      }
+      if (st.remaining === 1) {
+        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold">🎟 Осталось: 1 из ${st.total}</span>`;
+      }
+      return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[10px] font-bold">🎟 Осталось: ${st.remaining} из ${st.total}</span>`;
+    }
+
+    function getPendingCount() {
+      return state.entries.filter(e =>
+        (e.category === 'pt' || e.category === 'group' || e.category === 'duty') && !e.deducted
+      ).length;
+    }
+
+    function computeRealizationNet(gross) {
+      const { t1, t2, p1, p2, p3 } = state.settings.tiers;
+      const mode = state.settings.scaleMode || 'threshold';
+
+      let effectivePct = p1;
+      if (gross > t2) effectivePct = p3;
+      else if (gross > t1) effectivePct = p2;
+
+      if (mode === 'stepped') {
+        let net = 0;
+        if (gross <= t1) {
+          net = gross * (p1 / 100);
+        } else if (gross <= t2) {
+          net = t1 * (p1 / 100) + (gross - t1) * (p2 / 100);
+        } else {
+          net = t1 * (p1 / 100) + (t2 - t1) * (p2 / 100) + (gross - t2) * (p3 / 100);
+        }
+        return { net, effectivePct };
+      } else {
+        // Default: threshold (от всей суммы)
+        return { net: gross * (effectivePct / 100), effectivePct };
+      }
+    }
+
+    function calculateMonthStats(year, month) {
+      const prefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+      const monthEntries = state.entries.filter(e => e.date.startsWith(prefix));
+
+      let ptDeductedCount = 0, ptDeductedGross = 0;
+      let groupDeductedCount = 0, groupDeductedGross = 0;
+      let pendingRealizationGross = 0, pendingRealizationCount = 0;
+
+      let dutyHours = 0, dutyNet = 0;
+      let smartQty = 0, smartNet = 0;
+      let aquaQty = 0, aquaNet = 0;
+      let kasatkiQty = 0, kasatkiNet = 0;
+      let unpaidCount = 0, unpaidSum = 0;
+
+      const rates = state.settings.fixedRates;
+
+      monthEntries.forEach(e => {
+        if (e.category === 'pt') {
+          const pr = Number(e.price) || 0;
+          if (e.deducted) {
+            ptDeductedCount++;
+            ptDeductedGross += pr;
+          } else {
+            pendingRealizationCount++;
+            pendingRealizationGross += pr;
+          }
+          if (!e.paid) {
+            unpaidCount++;
+            unpaidSum += pr;
+          }
+        } else if (e.category === 'group') {
+          const pr = Number(e.price) || 0;
+          if (e.deducted) {
+            groupDeductedCount++;
+            groupDeductedGross += pr;
+          } else {
+            pendingRealizationCount++;
+            pendingRealizationGross += pr;
+          }
+          if (!e.paid) {
+            unpaidCount++;
+            unpaidSum += pr;
+          }
+        } else if (e.category === 'duty') {
+          const hrs = Number(e.hours) || 0;
+          dutyHours += hrs;
+          dutyNet += hrs * (Number(rates.duty) || 65);
+        } else if (e.category === 'fixed') {
+          const q = Number(e.qty) || 1;
+          if (e.fixedType === 'smart') {
+            smartQty += q;
+            smartNet += q * (Number(rates.smart) || 500);
+          } else if (e.fixedType === 'aqua') {
+            aquaQty += q;
+            aquaNet += q * (Number(rates.aqua) || 500);
+          } else if (e.fixedType === 'kasatki') {
+            kasatkiQty += q;
+            kasatkiNet += q * (Number(rates.kasatki) || 400);
+          }
+        }
+      });
+
+      const realizationGross = ptDeductedGross + groupDeductedGross;
+      const { net: realizationNet, effectivePct } = computeRealizationNet(realizationGross);
+
+      const fixedTotalNet = dutyNet + smartNet + aquaNet + kasatkiNet;
+      const totalNet = realizationNet + fixedTotalNet;
+
+      return {
+        ptDeductedCount, ptDeductedGross,
+        groupDeductedCount, groupDeductedGross,
+        pendingRealizationGross, pendingRealizationCount,
+        realizationGross, realizationNet, effectivePct,
+        dutyHours, dutyNet,
+        smartQty, smartNet,
+        aquaQty, aquaNet,
+        kasatkiQty, kasatkiNet,
+        fixedTotalNet,
+        totalNet,
+        unpaidCount, unpaidSum
+      };
+    }
+
+    function calculateYearStats(year) {
+      let yearNet = 0;
+      let yearRealization = 0;
+      for (let m = 0; m < 12; m++) {
+        const st = calculateMonthStats(year, m);
+        yearNet += st.totalNet;
+        yearRealization += st.realizationGross;
+      }
+      return { yearNet, yearRealization };
+    }
+
+    // =========================================================================
+    // 7. NAVIGATION & MAIN RENDER
+    // =========================================================================
+    function switchTab(tab) {
+      haptic('light');
+      state.activeTab = tab;
+      render();
+      document.getElementById('main-content').scrollTop = 0;
+    }
+
+    function updateNavUI() {
+      ['days', 'pending', 'profile'].forEach(t => {
+        const btn = document.getElementById(`nav-${t}`);
+        if (state.activeTab === t) {
+          btn.className = 'nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-cyan-400 bg-cyan-500/10 transition-all';
+        } else {
+          btn.className = 'nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-400 hover:text-slate-200 transition-all';
+        }
+      });
+
+      const pendingCount = getPendingCount();
+      const badge = document.getElementById('pending-badge');
+      if (pendingCount > 0) {
+        badge.textContent = pendingCount > 99 ? '99+' : pendingCount;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+
+    function render() {
+      updateNavUI();
+      const main = document.getElementById('main-content');
+      if (state.activeTab === 'days') {
+        main.innerHTML = renderDaysTab();
+      } else if (state.activeTab === 'pending') {
+        main.innerHTML = renderPendingTab();
+      } else {
+        main.innerHTML = renderProfileTab();
+      }
+    }
+
+    // =========================================================================
+    // 8. TAB 1: DAYS (РАСПИСАНИЕ ПО ДНЯМ)
+    // =========================================================================
+    function shiftWeek(deltaDays) {
+      haptic('light');
+      state.weekStart = addDays(state.weekStart, deltaDays);
+      render();
+    }
+
+    function goToTodayWeek() {
+      haptic('light');
+      state.weekStart = getMondayOfWeek(new Date());
+      state.expandedDays[todayISO] = true;
+      render();
+    }
+
+    function toggleDayAccordion(isoDate) {
+      haptic('light');
+      state.expandedDays[isoDate] = !state.expandedDays[isoDate];
+      render();
+    }
+
+    function toggleEntryField(id, field) {
+      const entry = state.entries.find(e => e.id === id);
+      if (!entry) return;
+      entry[field] = !entry[field];
+      haptic(entry[field] ? 'success' : 'light');
+      if (field === 'deducted' && entry.deducted) {
+        state.recentlyDeductedIds = [id, ...state.recentlyDeductedIds.filter(x => x !== id)].slice(0, 12);
+      }
+      saveState();
+      render();
+    }
+
+    function deleteEntry(id) {
+      openConfirmModal(
+        'Удалить запись?',
+        'Запись будет удалена из расписания, а тренировка вернётся в остаток блока.',
+        () => {
+          state.entries = state.entries.filter(e => e.id !== id);
+          state.recentlyDeductedIds = state.recentlyDeductedIds.filter(x => x !== id);
+          saveState();
+          haptic('warning');
+          showToast('Запись удалена', 'info');
+          render();
+        },
+        'Удалить'
+      );
+    }
+
+    function quickAddFixed(isoDate, fixedType) {
+      const rate = Number(state.settings.fixedRates[fixedType]) || 500;
+      const names = { smart: 'Смарт', aqua: 'Аквааэробика', kasatki: 'Касатки' };
+      state.entries.push({
+        id: uid(),
+        date: isoDate,
+        category: 'fixed',
+        fixedType,
+        qty: 1,
+        price: rate,
+        deducted: true,
+        paid: true
+      });
+      saveState();
+      haptic('success');
+      showToast(`+1 ${names[fixedType]} (${rate} ₽ чистыми)`, 'success');
+      render();
+    }
+
+    function renderDaysTab() {
+      const weekEnd = addDays(state.weekStart, 6);
+      const weekLabel = `${formatShortDate(toISODate(state.weekStart))} — ${formatShortDate(toISODate(weekEnd))}`;
+
+      let daysHTML = '';
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(state.weekStart, i);
+        const iso = toISODate(d);
+        const isToday = iso === todayISO;
+        const isOpen = !!state.expandedDays[iso];
+
+        const dayEntries = state.entries.filter(e => e.date === iso);
+        const ptList = dayEntries.filter(e => e.category === 'pt');
+        const groupList = dayEntries.filter(e => e.category === 'group');
+        const dutyList = dayEntries.filter(e => e.category === 'duty');
+        const fixedList = dayEntries.filter(e => e.category === 'fixed');
+
+        const badges = [];
+        if (ptList.length) badges.push(`<span class="text-sky-300">${ptList.length} ПТ</span>`);
+        if (groupList.length) badges.push(`<span class="text-cyan-300">${groupList.length} Гр</span>`);
+        const totalDutyHrs = dutyList.reduce((acc, x) => acc + (Number(x.hours) || 0), 0);
+        if (totalDutyHrs > 0) badges.push(`<span class="text-slate-300">${totalDutyHrs}ч деж</span>`);
+        if (fixedList.length) {
+          const fixedNames = [];
+          if (fixedList.some(x => x.fixedType === 'smart')) fixedNames.push('Смарт');
+          if (fixedList.some(x => x.fixedType === 'aqua')) fixedNames.push('Аква');
+          if (fixedList.some(x => x.fixedType === 'kasatki')) fixedNames.push('Касатки');
+          badges.push(`<span class="text-emerald-300">${fixedNames.join(', ')}</span>`);
+        }
+
+        const hasUndeducted = dayEntries.some(e => (e.category === 'pt' || e.category === 'group' || e.category === 'duty') && !e.deducted);
+        const hasUnpaid = dayEntries.some(e => (e.category === 'pt' || e.category === 'group') && !e.paid);
+
+        daysHTML += `
+          <div class="rounded-2xl bg-[#131c31] border ${isToday ? 'border-cyan-500/60 shadow-lg shadow-cyan-500/10' : 'border-[#1e2d4a]'} overflow-hidden transition-all">
+            <div class="flex items-center justify-between px-3.5 py-3 cursor-pointer select-none" onclick="toggleDayAccordion('${iso}')">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-10 h-10 rounded-xl flex flex-col items-center justify-center shrink-0 ${isToday ? 'bg-gradient-to-br from-cyan-500 to-sky-500 text-[#0b1120]' : 'bg-[#0b1120] text-slate-300 border border-[#1e2d4a]'}">
+                  <span class="text-[10px] font-bold uppercase leading-none">${WEEKDAYS_SHORT[i]}</span>
+                  <span class="text-sm font-extrabold leading-tight">${d.getDate()}</span>
+                </div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-sm font-bold ${isToday ? 'text-white' : 'text-slate-200'}">${WEEKDAYS_FULL[i]}</span>
+                    ${isToday ? '<span class="px-1.5 py-0.5 rounded-md bg-cyan-500/20 text-cyan-300 text-[10px] font-bold">Сегодня</span>' : ''}
+                    ${hasUndeducted ? '<span class="w-2 h-2 rounded-full bg-amber-400"></span>' : ''}
+                    ${hasUnpaid ? '<span class="w-2 h-2 rounded-full bg-rose-500"></span>' : ''}
+                  </div>
+                  <div class="text-[11px] text-slate-400 truncate mt-0.5">
+                    ${badges.length ? badges.join(' <span class="text-slate-600">•</span> ') : 'Нет записей'}
+                  </div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button onclick="event.stopPropagation(); openAddModal('${iso}')" class="w-8 h-8 rounded-xl bg-cyan-500/15 text-cyan-400 border border-cyan-500/30 flex items-center justify-center text-lg font-bold active:scale-90 transition">+</button>
+                <svg class="w-4 h-4 text-slate-400 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                  <path d="M6 9l6 6 6-6"></path>
+                </svg>
+              </div>
+            </div>
+
+            <div class="accordion-content ${isOpen ? 'open' : ''}">
+              <div class="accordion-inner">
+                <div class="px-3.5 pb-3.5 pt-1 border-t border-[#1e2d4a]/70 space-y-3">
+
+                  <!-- 1. ПТ -->
+                  ${ptList.length ? `
+                    <div>
+                      <div class="text-[10px] font-bold uppercase tracking-wider text-sky-400 mb-1.5 flex items-center justify-between">
+                        <span>🏊 ПТ (${ptList.length})</span>
+                        <span>Реализация (после снятия)</span>
+                      </div>
+                      <div class="space-y-2">
+                        ${ptList.map(item => renderPTCard(item)).join('')}
+                      </div>
+                    </div>
+                  ` : ''}
+
+                  <!-- 2. Группа -->
+                  ${groupList.length ? `
+                    <div>
+                      <div class="text-[10px] font-bold uppercase tracking-wider text-cyan-400 mb-1.5 flex items-center justify-between">
+                        <span>👥 Группа / Фан-клуб (${groupList.length})</span>
+                        <span>Реализация (после снятия)</span>
+                      </div>
+                      <div class="space-y-2">
+                        ${groupList.map(item => renderGroupCard(item)).join('')}
+                      </div>
+                    </div>
+                  ` : ''}
+
+                  <!-- 3. Дежурство -->
+                  ${dutyList.length ? `
+                    <div>
+                      <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center justify-between">
+                        <span>⏱ Дежурство</span>
+                        <span>Чистыми (${state.settings.fixedRates.duty}₽/ч)</span>
+                      </div>
+                      <div class="space-y-2">
+                        ${dutyList.map(item => renderDutyCard(item)).join('')}
+                      </div>
+                    </div>
+                  ` : ''}
+
+                  <!-- 4. Доп. занятия -->
+                  <div>
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-1.5 flex items-center justify-between">
+                      <span>⚡ Доп. занятия (чистыми)</span>
+                      <span>Вне реализации</span>
+                    </div>
+                    ${fixedList.length ? `
+                      <div class="space-y-1.5 mb-2">
+                        ${fixedList.map(item => renderFixedCard(item)).join('')}
+                      </div>
+                    ` : ''}
+                    <div class="grid grid-cols-3 gap-1.5">
+                      <button onclick="quickAddFixed('${iso}', 'smart')" class="py-1.5 px-2 rounded-xl bg-[#0b1120] border border-[#1e2d4a] hover:border-emerald-500/40 text-[11px] font-semibold text-slate-300 active:scale-95 transition">
+                        + Смарт <span class="text-emerald-400">${state.settings.fixedRates.smart}₽</span>
+                      </button>
+                      <button onclick="quickAddFixed('${iso}', 'aqua')" class="py-1.5 px-2 rounded-xl bg-[#0b1120] border border-[#1e2d4a] hover:border-emerald-500/40 text-[11px] font-semibold text-slate-300 active:scale-95 transition">
+                        + Аква <span class="text-emerald-400">${state.settings.fixedRates.aqua}₽</span>
+                      </button>
+                      <button onclick="quickAddFixed('${iso}', 'kasatki')" class="py-1.5 px-2 rounded-xl bg-[#0b1120] border border-[#1e2d4a] hover:border-emerald-500/40 text-[11px] font-semibold text-slate-300 active:scale-95 transition">
+                        + Касатки <span class="text-emerald-400">${state.settings.fixedRates.kasatki}₽</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <button onclick="openAddModal('${iso}')" class="w-full py-2.5 rounded-xl border border-dashed border-[#2c4066] text-xs font-semibold text-sky-400 hover:bg-sky-500/5 active:scale-[0.99] transition">
+                    + Добавить ПТ, Группу или Дежурство
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="mb-3.5">
+          <div class="flex items-center justify-between mb-2.5">
+            <h1 class="text-lg font-extrabold text-white tracking-tight flex items-center gap-2">
+              <span class="text-cyan-400">📅</span> Расписание
+            </h1>
+            <button onclick="goToTodayWeek()" class="px-3 py-1.5 rounded-xl bg-[#131c31] border border-[#1e2d4a] text-xs font-semibold text-sky-400 active:scale-95 transition">
+              Сегодня
+            </button>
+          </div>
+          <div class="flex items-center justify-between bg-[#131c31] border border-[#1e2d4a] rounded-2xl p-1.5">
+            <button onclick="shiftWeek(-7)" class="w-9 h-9 rounded-xl bg-[#0b1120] text-slate-300 flex items-center justify-center active:scale-90 transition">‹</button>
+            <div class="text-xs font-bold text-slate-200">${weekLabel}</div>
+            <button onclick="shiftWeek(7)" class="w-9 h-9 rounded-xl bg-[#0b1120] text-slate-300 flex items-center justify-center active:scale-90 transition">›</button>
+          </div>
+        </div>
+
+        <div class="space-y-2.5">
+          ${daysHTML}
+        </div>
+      `;
+    }
+
+    function renderPTCard(item) {
+      const ptInfo = state.settings.ptTypes[item.ptType] || { short: 'ПТ' };
+      const blockBadge = getBlockBadgeHTML(item.blockId);
+      return `
+        <div class="p-2.5 rounded-xl bg-[#0b1120] border border-[#1e2d4a]">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-white truncate">${escapeHTML(item.client || 'Без фамилии')}</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">${ptInfo.short} • блок ${item.pkg}</div>
+              ${blockBadge ? `<div class="mt-1.5">${blockBadge}</div>` : ''}
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-sm font-extrabold text-sky-400">${formatMoney(item.price)}</span>
+              <button onclick="deleteEntry('${item.id}')" class="text-slate-500 hover:text-rose-400 p-1 text-xs">✕</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 mt-2.5">
+            <button onclick="toggleEntryField('${item.id}', 'deducted')" class="py-1.5 px-2 rounded-lg text-[11px] font-bold border transition active:scale-95 ${item.deducted ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'}">
+              ${item.deducted ? '✓ Снято' : '⏳ Не снято'}
+            </button>
+            <button onclick="toggleEntryField('${item.id}', 'paid')" class="py-1.5 px-2 rounded-lg text-[11px] font-bold border transition active:scale-95 ${item.paid ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-rose-500/15 border-rose-500/40 text-rose-300'}">
+              ${item.paid ? '₽ Оплачено' : '⚠ Не оплачено'}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderGroupCard(item) {
+      const blockBadge = getBlockBadgeHTML(item.blockId);
+      return `
+        <div class="p-2.5 rounded-xl bg-[#0b1120] border border-[#1e2d4a]">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-white truncate">${escapeHTML(item.client || 'Участник')}</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Фан-клуб 45 мин • блок ${item.pkg}</div>
+              ${blockBadge ? `<div class="mt-1.5">${blockBadge}</div>` : ''}
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-sm font-extrabold text-cyan-400">${formatMoney(item.price)}</span>
+              <button onclick="deleteEntry('${item.id}')" class="text-slate-500 hover:text-rose-400 p-1 text-xs">✕</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 mt-2.5">
+            <button onclick="toggleEntryField('${item.id}', 'deducted')" class="py-1.5 px-2 rounded-lg text-[11px] font-bold border transition active:scale-95 ${item.deducted ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'}">
+              ${item.deducted ? '✓ Снято' : '⏳ Не снято'}
+            </button>
+            <button onclick="toggleEntryField('${item.id}', 'paid')" class="py-1.5 px-2 rounded-lg text-[11px] font-bold border transition active:scale-95 ${item.paid ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-rose-500/15 border-rose-500/40 text-rose-300'}">
+              ${item.paid ? '₽ Оплачено' : '⚠ Не оплачено'}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDutyCard(item) {
+      const rate = Number(state.settings.fixedRates.duty) || 65;
+      const sum = (Number(item.hours) || 0) * rate;
+      return `
+        <div class="p-2.5 rounded-xl bg-[#0b1120] border border-[#1e2d4a] flex items-center justify-between gap-2">
+          <div>
+            <div class="text-sm font-bold text-white">${item.hours} ч дежурства</div>
+            <div class="text-[11px] text-emerald-400 font-semibold">${formatMoney(sum)} чистыми</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="toggleEntryField('${item.id}', 'deducted')" class="py-1.5 px-3 rounded-lg text-[11px] font-bold border transition active:scale-95 ${item.deducted ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'}">
+              ${item.deducted ? '✓ Снято' : '⏳ Не снято'}
+            </button>
+            <button onclick="deleteEntry('${item.id}')" class="text-slate-500 hover:text-rose-400 p-1 text-xs">✕</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderFixedCard(item) {
+      const names = { smart: 'Смарт', aqua: 'Аквааэробика', kasatki: 'Касатки' };
+      const rate = Number(state.settings.fixedRates[item.fixedType]) || 500;
+      const qty = Number(item.qty) || 1;
+      const sum = qty * rate;
+      return `
+        <div class="px-3 py-2 rounded-xl bg-[#0b1120] border border-emerald-500/20 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span class="text-xs font-bold text-slate-200">${names[item.fixedType] || 'Услуга'} ${qty > 1 ? `× ${qty}` : ''}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-extrabold text-emerald-400">+${formatMoney(sum)}</span>
+            <button onclick="deleteEntry('${item.id}')" class="text-slate-500 hover:text-rose-400 text-xs px-1">✕</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 9. TAB 2: PENDING (НЕ СНЯТЫЕ / НЕ ОПЛАТИЛИ / БЛОКИ)
+    // =========================================================================
+    function setPendingSubTab(sub) {
+      haptic('light');
+      state.pendingSubTab = sub;
+      render();
+    }
+
+    function toggleClientGroup(key) {
+      state.expandedClients[key] = !state.expandedClients[key];
+      render();
+    }
+
+    function deductEntries(ids) {
+      ids.forEach(id => {
+        const e = state.entries.find(x => x.id === id);
+        if (e) e.deducted = true;
+      });
+      state.recentlyDeductedIds = [...ids, ...state.recentlyDeductedIds.filter(x => !ids.includes(x))].slice(0, 15);
+      saveState();
+      haptic('success');
+      showToast(ids.length > 1 ? `Снято записей: ${ids.length}` : 'Отмечено как «Снято»', 'success');
+      render();
+    }
+
+    function undoDeduct(id) {
+      const e = state.entries.find(x => x.id === id);
+      if (e) e.deducted = false;
+      state.recentlyDeductedIds = state.recentlyDeductedIds.filter(x => x !== id);
+      saveState();
+      haptic('light');
+      showToast('Возвращено в «Не снятые»', 'warning');
+      render();
+    }
+
+    function markPaidEntries(ids) {
+      ids.forEach(id => {
+        const e = state.entries.find(x => x.id === id);
+        if (e) e.paid = true;
+      });
+      saveState();
+      haptic('success');
+      showToast(ids.length > 1 ? `Оплачено записей: ${ids.length}` : 'Отмечено как «Оплачено»', 'success');
+      render();
+    }
+
+    function adjustBlockRemaining(blockId, deltaRemaining) {
+      const blk = state.blocks.find(b => b.id === blockId);
+      if (!blk) return;
+      // Increasing remaining means decreasing initialUsed; decreasing remaining means increasing initialUsed
+      const st = getBlockStats(blk);
+      const newRemaining = st.remaining + deltaRemaining;
+      if (newRemaining < 0 || newRemaining > blk.total) return;
+      blk.initialUsed = (Number(blk.initialUsed) || 0) - deltaRemaining;
+      saveState();
+      haptic('light');
+      render();
+    }
+
+    function deleteBlock(blockId) {
+      openConfirmModal(
+        'Удалить блок?',
+        'Блок будет удалён из списка. Проведённые тренировки в расписании и статистике сохранятся.',
+        () => {
+          state.blocks = state.blocks.filter(b => b.id !== blockId);
+          saveState();
+          haptic('warning');
+          showToast('Блок удалён', 'info');
+          render();
+        },
+        'Удалить'
+      );
+    }
+
+    function renderPendingTab() {
+      const undeducted = state.entries.filter(e =>
+        (e.category === 'pt' || e.category === 'group' || e.category === 'duty') && !e.deducted
+      );
+      const unpaid = state.entries.filter(e =>
+        (e.category === 'pt' || e.category === 'group') && !e.paid
+      );
+
+      let contentHTML = '';
+
+      if (state.pendingSubTab === 'deduct') {
+        const dutyPending = undeducted.filter(e => e.category === 'duty').sort((a, b) => a.date.localeCompare(b.date));
+        const totalDutyHrs = dutyPending.reduce((s, x) => s + (Number(x.hours) || 0), 0);
+
+        if (dutyPending.length > 0) {
+          contentHTML += `
+            <div class="rounded-2xl bg-[#131c31] border border-amber-500/30 p-3.5 mb-3">
+              <div class="flex items-center justify-between mb-2.5">
+                <div>
+                  <div class="text-xs font-bold uppercase tracking-wider text-amber-400">⏱ Дежурство к снятию</div>
+                  <div class="text-lg font-extrabold text-white mt-0.5">${totalDutyHrs} ч <span class="text-xs font-semibold text-emerald-400">(${formatMoney(totalDutyHrs * state.settings.fixedRates.duty)})</span></div>
+                </div>
+                <button onclick="deductEntries(${JSON.stringify(dutyPending.map(d => d.id)).replace(/"/g, '&quot;')})" class="px-3 py-2 rounded-xl bg-amber-500 text-[#0b1120] text-xs font-extrabold active:scale-95 transition">
+                  Снять часы
+                </button>
+              </div>
+              <div class="space-y-1.5">
+                ${dutyPending.map(d => `
+                  <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-[#0b1120] border border-[#1e2d4a]">
+                    <div class="text-xs text-slate-200 font-semibold">${formatShortDate(d.date)} — <span class="text-white font-bold">${d.hours} ч</span></div>
+                    <button onclick="deductEntries(['${d.id}'])" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold active:scale-95 transition">Снять</button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }
+
+        const clientEntries = undeducted.filter(e => e.category === 'pt' || e.category === 'group');
+        const byClient = {};
+        clientEntries.forEach(e => {
+          const name = (e.client || 'Без фамилии').trim();
+          if (!byClient[name]) byClient[name] = [];
+          byClient[name].push(e);
+        });
+        const clientNames = Object.keys(byClient).sort((a, b) => a.localeCompare(b, 'ru'));
+
+        if (clientNames.length === 0 && dutyPending.length === 0) {
+          contentHTML += `
+            <div class="rounded-2xl bg-[#131c31] border border-[#1e2d4a] p-8 text-center">
+              <div class="text-3xl mb-2">🎉</div>
+              <div class="text-sm font-bold text-white">Всё снято!</div>
+              <div class="text-xs text-slate-400 mt-1">Неснятых тренировок и дежурств сейчас нет.</div>
+            </div>
+          `;
+        } else {
+          contentHTML += `<div class="space-y-2.5">`;
+          clientNames.forEach(name => {
+            const list = byClient[name].sort((a, b) => a.date.localeCompare(b.date));
+            const ptCount = list.filter(x => x.category === 'pt').length;
+            const grCount = list.filter(x => x.category === 'group').length;
+            const key = 'deduct_' + name;
+            const isOpen = !!state.expandedClients[key];
+            const firstBlockBadge = getBlockBadgeHTML(list.find(x => x.blockId)?.blockId);
+
+            const parts = [];
+            if (ptCount) parts.push(`${ptCount} ПТ`);
+            if (grCount) parts.push(`${grCount} Гр`);
+
+            contentHTML += `
+              <div class="rounded-2xl bg-[#131c31] border border-[#1e2d4a] overflow-hidden">
+                <div class="p-3.5 flex items-center justify-between gap-2 cursor-pointer" onclick="toggleClientGroup('${escapeJS(key)}')">
+                  <div class="min-w-0">
+                    <div class="text-sm font-extrabold text-white truncate">${escapeHTML(name)}</div>
+                    <div class="text-xs text-amber-400 font-semibold mt-0.5">Снять: ${parts.join(' • ')}</div>
+                    ${firstBlockBadge ? `<div class="mt-1.5">${firstBlockBadge}</div>` : ''}
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button onclick="event.stopPropagation(); deductEntries(['${list[0].id}'])" class="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold active:scale-95 transition">
+                      Снять 1
+                    </button>
+                    ${list.length > 1 ? `
+                      <button onclick="event.stopPropagation(); deductEntries(${JSON.stringify(list.map(x => x.id)).replace(/"/g, '&quot;')})" class="px-2.5 py-1.5 rounded-xl bg-emerald-500 text-[#0b1120] text-[11px] font-extrabold active:scale-95 transition">
+                        Все (${list.length})
+                      </button>
+                    ` : ''}
+                  </div>
+                </div>
+                <div class="accordion-content ${isOpen ? 'open' : ''}">
+                  <div class="accordion-inner">
+                    <div class="px-3.5 pb-3 pt-1 border-t border-[#1e2d4a]/70 space-y-1.5">
+                      ${list.map(item => {
+                        const label = item.category === 'pt'
+                          ? (state.settings.ptTypes[item.ptType]?.short || 'ПТ')
+                          : `Фан-клуб (блок ${item.pkg})`;
+                        return `
+                          <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-[#0b1120] border border-[#1e2d4a]">
+                            <div>
+                              <div class="text-xs font-bold text-slate-200">${formatShortDate(item.date)} • ${label}</div>
+                              <div class="text-[11px] text-slate-400">${formatMoney(item.price)} ${!item.paid ? '<span class="text-rose-400 font-semibold">• не оплачено</span>' : ''}</div>
+                            </div>
+                            <button onclick="deductEntries(['${item.id}'])" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold">Снять</button>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            `;
+          });
+          contentHTML += `</div>`;
+        }
+
+        const recentItems = state.recentlyDeductedIds
+          .map(id => state.entries.find(e => e.id === id && e.deducted))
+          .filter(Boolean);
+
+        if (recentItems.length > 0) {
+          contentHTML += `
+            <div class="mt-4 rounded-2xl bg-[#131c31]/60 border border-[#1e2d4a] overflow-hidden">
+              <button onclick="state.recentlyDeductedOpen = !state.recentlyDeductedOpen; render();" class="w-full px-3.5 py-3 flex items-center justify-between text-xs font-semibold text-slate-400">
+                <span>↩ Недавно снятые (${recentItems.length})</span>
+                <span>${state.recentlyDeductedOpen ? '▲' : '▼'}</span>
+              </button>
+              ${state.recentlyDeductedOpen ? `
+                <div class="px-3.5 pb-3 space-y-1.5 border-t border-[#1e2d4a]/60 pt-2">
+                  ${recentItems.map(item => `
+                    <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-[#0b1120]">
+                      <div class="text-xs text-slate-300">
+                        <span class="font-bold text-white">${item.category === 'duty' ? `Дежурство ${item.hours}ч` : escapeHTML(item.client)}</span>
+                        <span class="text-slate-500"> • ${formatShortDate(item.date)}</span>
+                      </div>
+                      <button onclick="undoDeduct('${item.id}')" class="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 text-[11px] font-bold">Вернуть</button>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }
+
+      } else if (state.pendingSubTab === 'unpaid') {
+        const byClient = {};
+        unpaid.forEach(e => {
+          const name = (e.client || 'Без фамилии').trim();
+          if (!byClient[name]) byClient[name] = [];
+          byClient[name].push(e);
+        });
+        const clientNames = Object.keys(byClient).sort((a, b) => a.localeCompare(b, 'ru'));
+
+        if (clientNames.length === 0) {
+          contentHTML += `
+            <div class="rounded-2xl bg-[#131c31] border border-[#1e2d4a] p-8 text-center">
+              <div class="text-3xl mb-2">💸</div>
+              <div class="text-sm font-bold text-white">Долгов нет!</div>
+              <div class="text-xs text-slate-400 mt-1">Все клиенты оплатили свои тренировки.</div>
+            </div>
+          `;
+        } else {
+          const totalDebt = unpaid.reduce((s, x) => s + (Number(x.price) || 0), 0);
+          contentHTML += `
+            <div class="rounded-2xl bg-rose-500/10 border border-rose-500/30 p-3.5 mb-3 flex items-center justify-between">
+              <div>
+                <div class="text-xs font-semibold text-rose-300">Общий долг клиентов</div>
+                <div class="text-xl font-extrabold text-white mt-0.5">${formatMoney(totalDebt)}</div>
+              </div>
+              <div class="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-1 rounded-xl">${unpaid.length} зан.</div>
+            </div>
+            <div class="space-y-2.5">
+          `;
+          clientNames.forEach(name => {
+            const list = byClient[name].sort((a, b) => a.date.localeCompare(b.date));
+            const sum = list.reduce((s, x) => s + (Number(x.price) || 0), 0);
+            const key = 'unpaid_' + name;
+            const isOpen = !!state.expandedClients[key];
+
+            contentHTML += `
+              <div class="rounded-2xl bg-[#131c31] border border-rose-500/25 overflow-hidden">
+                <div class="p-3.5 flex items-center justify-between gap-2 cursor-pointer" onclick="toggleClientGroup('${escapeJS(key)}')">
+                  <div class="min-w-0">
+                    <div class="text-sm font-extrabold text-white truncate">${escapeHTML(name)}</div>
+                    <div class="text-xs text-rose-400 font-bold mt-0.5">${list.length} зан. • Долг ${formatMoney(sum)}</div>
+                  </div>
+                  <button onclick="event.stopPropagation(); markPaidEntries(${JSON.stringify(list.map(x => x.id)).replace(/"/g, '&quot;')})" class="px-3 py-1.5 rounded-xl bg-emerald-500 text-[#0b1120] text-xs font-extrabold shrink-0 active:scale-95 transition">
+                    Оплачено
+                  </button>
+                </div>
+                <div class="accordion-content ${isOpen ? 'open' : ''}">
+                  <div class="accordion-inner">
+                    <div class="px-3.5 pb-3 pt-1 border-t border-[#1e2d4a]/70 space-y-1.5">
+                      ${list.map(item => {
+                        const label = item.category === 'pt'
+                          ? (state.settings.ptTypes[item.ptType]?.short || 'ПТ')
+                          : `Фан-клуб`;
+                        return `
+                          <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-[#0b1120] border border-[#1e2d4a]">
+                            <div>
+                              <div class="text-xs font-bold text-slate-200">${formatShortDate(item.date)} • ${label}</div>
+                              <div class="text-[11px] text-rose-400 font-semibold">${formatMoney(item.price)}</div>
+                            </div>
+                            <button onclick="markPaidEntries(['${item.id}'])" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold">Оплатил</button>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            `;
+          });
+          contentHTML += `</div>`;
+        }
+
+      } else {
+        // SUB-TAB 3: 🎟 БЛОКИ
+        const q = state.blockSearch.trim().toLowerCase();
+        const filtered = state.blocks
+          .filter(b => !q || (b.client || '').toLowerCase().includes(q))
+          .sort((a, b) => {
+            const sa = getBlockStats(a).remaining;
+            const sb = getBlockStats(b).remaining;
+            if (sa === 0 && sb > 0) return 1;
+            if (sb === 0 && sa > 0) return -1;
+            return (a.client || '').localeCompare(b.client || '', 'ru');
+          });
+
+        contentHTML += `
+          <div class="flex gap-2 mb-3">
+            <input type="text" value="${escapeHTML(state.blockSearch)}" oninput="state.blockSearch=this.value; render();" placeholder="🔍 Поиск по фамилии..." class="flex-1 rounded-xl bg-[#131c31] border border-[#1e2d4a] px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-cyan-500" />
+            <button onclick="openBlockModal()" class="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-500 text-[#0b1120] text-xs font-extrabold shrink-0 active:scale-95 transition">
+              + Новый блок
+            </button>
+          </div>
+        `;
+
+        if (filtered.length === 0) {
+          contentHTML += `
+            <div class="rounded-2xl bg-[#131c31] border border-[#1e2d4a] p-8 text-center">
+              <div class="text-3xl mb-2">🎟</div>
+              <div class="text-sm font-bold text-white">Блоков пока нет</div>
+              <div class="text-xs text-slate-400 mt-1">Нажмите «+ Новый блок», чтобы отслеживать остаток тренировок у клиентов.</div>
+            </div>
+          `;
+        } else {
+          contentHTML += `<div class="space-y-2.5">`;
+          filtered.forEach(blk => {
+            const st = getBlockStats(blk);
+            const pct = Math.min(100, Math.round((st.remaining / st.total) * 100));
+            const typeLabel = blk.category === 'pt'
+              ? (state.settings.ptTypes[blk.ptType]?.short || 'ПТ')
+              : 'Фан-клуб 45 мин';
+
+            const barColor = st.remaining === 0 ? 'bg-rose-500' : (st.remaining === 1 ? 'bg-amber-400' : 'bg-gradient-to-r from-cyan-500 to-sky-400');
+            const badgeClass = st.remaining === 0 ? 'text-rose-400' : (st.remaining === 1 ? 'text-amber-400' : 'text-cyan-300');
+
+            contentHTML += `
+              <div class="rounded-2xl bg-[#131c31] border ${st.remaining === 0 ? 'border-rose-500/40' : 'border-[#1e2d4a]'} p-3.5">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-sm font-extrabold text-white truncate">${escapeHTML(blk.client)}</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5">${typeLabel} • ${formatMoney(blk.pricePerSession)}/зан.</div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="text-xs font-extrabold ${badgeClass}">Осталось ${st.remaining} из ${st.total}</span>
+                    <button onclick="deleteBlock('${blk.id}')" class="text-slate-500 hover:text-rose-400 text-xs p-1">✕</button>
+                  </div>
+                </div>
+
+                <!-- Progress Bar -->
+                <div class="w-full h-2 bg-[#0b1120] rounded-full overflow-hidden border border-[#1e2d4a] mt-2.5">
+                  <div class="h-full ${barColor} rounded-full transition-all" style="width: ${pct}%"></div>
+                </div>
+
+                <!-- Breakdown + Manual +/- -->
+                <div class="flex items-center justify-between mt-2.5 gap-2">
+                  <div class="text-[10px] text-slate-400 leading-tight">
+                    Снято: <span class="text-emerald-400 font-bold">${st.deductedCount + st.initUsed}</span> •
+                    Ждёт снятия: <span class="text-amber-400 font-bold">${st.pendingCount}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button onclick="adjustBlockRemaining('${blk.id}', -1)" class="w-7 h-7 rounded-lg bg-[#0b1120] border border-[#1e2d4a] text-slate-300 text-xs font-bold active:scale-90 transition" title="Уменьшить остаток">-1</button>
+                    <button onclick="adjustBlockRemaining('${blk.id}', 1)" class="w-7 h-7 rounded-lg bg-[#0b1120] border border-[#1e2d4a] text-slate-300 text-xs font-bold active:scale-90 transition" title="Увеличить остаток">+1</button>
+                    ${st.remaining === 0 ? `
+                      <button onclick="openBlockModal('${escapeJS(blk.client)}', '${blk.category}', '${blk.ptType || ''}', ${blk.total})" class="px-2.5 py-1.5 rounded-lg bg-cyan-500 text-[#0b1120] text-[11px] font-extrabold active:scale-95 transition">
+                        Продлить
+                      </button>
+                    ` : ''}
+                  </div>
+                </div>
+              </div>
+            `;
+          });
+          contentHTML += `</div>`;
+        }
+      }
+
+      return `
+        <div class="mb-3.5">
+          <h1 class="text-lg font-extrabold text-white tracking-tight mb-3">📋 Списание и блоки</h1>
+          <div class="grid grid-cols-3 gap-1 bg-[#131c31] p-1 rounded-2xl border border-[#1e2d4a]">
+            <button onclick="setPendingSubTab('deduct')" class="py-2 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1 ${state.pendingSubTab === 'deduct' ? 'bg-amber-500 text-[#0b1120] shadow-md' : 'text-slate-300'}">
+              Не снятые <span class="px-1 rounded text-[10px] ${state.pendingSubTab === 'deduct' ? 'bg-[#0b1120]/20 text-[#0b1120]' : 'bg-[#0b1120] text-amber-400'}">${undeducted.length}</span>
+            </button>
+            <button onclick="setPendingSubTab('unpaid')" class="py-2 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1 ${state.pendingSubTab === 'unpaid' ? 'bg-rose-500 text-white shadow-md' : 'text-slate-300'}">
+              Долги <span class="px-1 rounded text-[10px] ${state.pendingSubTab === 'unpaid' ? 'bg-black/20 text-white' : 'bg-[#0b1120] text-rose-400'}">${unpaid.length}</span>
+            </button>
+            <button onclick="setPendingSubTab('blocks')" class="py-2 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1 ${state.pendingSubTab === 'blocks' ? 'bg-cyan-500 text-[#0b1120] shadow-md' : 'text-slate-300'}">
+              🎟 Блоки <span class="px-1 rounded text-[10px] ${state.pendingSubTab === 'blocks' ? 'bg-[#0b1120]/20 text-[#0b1120]' : 'bg-[#0b1120] text-cyan-400'}">${state.blocks.length}</span>
+            </button>
+          </div>
+        </div>
+        ${contentHTML}
+      `;
+    }
+
+    // =========================================================================
+    // 10. TAB 3: PROFILE (МОЙ ПРОФИЛЬ И ЗАРПЛАТА)
+    // =========================================================================
+    function shiftProfileMonth(delta) {
+      haptic('light');
+      let m = state.profileMonth.month + delta;
+      let y = state.profileMonth.year;
+      if (m < 0) { m = 11; y--; }
+      if (m > 11) { m = 0; y++; }
+      state.profileMonth = { year: y, month: m };
+      render();
+    }
+
+    function renderProfileTab() {
+      const { year, month } = state.profileMonth;
+      const stats = calculateMonthStats(year, month);
+      const yearStats = calculateYearStats(year);
+      const { t1, t2, p1, p2, p3 } = state.settings.tiers;
+
+      // Progress bar up to t2 (80k) with 40k marker at 50%
+      const maxBar = t2;
+      const progressPct = Math.min(100, Math.round((stats.realizationGross / maxBar) * 100));
+      const t1MarkerPct = Math.round((t1 / maxBar) * 100);
+
+      let nextTierHint = '';
+      if (stats.realizationGross <= t1) {
+        nextTierHint = `До ${p2}% осталось ${formatMoney(t1 - stats.realizationGross)}`;
+      } else if (stats.realizationGross <= t2) {
+        nextTierHint = `До ${p3}% осталось ${formatMoney(t2 - stats.realizationGross)}`;
+      } else {
+        nextTierHint = `Максимальная ставка ${p3}% достигнута! 🔥`;
+      }
+
+      return `
+        <!-- Header & Month Switcher -->
+        <div class="mb-3.5">
+          <div class="flex items-center justify-between mb-2.5">
+            <h1 class="text-lg font-extrabold text-white tracking-tight">👤 Мой профиль</h1>
+            <button onclick="openSettingsModal()" class="px-3 py-1.5 rounded-xl bg-[#131c31] border border-[#1e2d4a] text-xs font-semibold text-sky-400 active:scale-95 transition">
+              ⚙️ Прайс и %
+            </button>
+          </div>
+          <div class="flex items-center justify-between bg-[#131c31] border border-[#1e2d4a] rounded-2xl p-1.5">
+            <button onclick="shiftProfileMonth(-1)" class="w-9 h-9 rounded-xl bg-[#0b1120] text-slate-300 flex items-center justify-center active:scale-90 transition">‹</button>
+            <div class="text-sm font-bold text-white">${MONTHS_NOM[month]} ${year}</div>
+            <button onclick="shiftProfileMonth(1)" class="w-9 h-9 rounded-xl bg-[#0b1120] text-slate-300 flex items-center justify-center active:scale-90 transition">›</button>
+          </div>
+        </div>
+
+        <!-- Main Card: ОБЩИЙ ЗАРАБОТОК -->
+        <div class="rounded-3xl bg-gradient-to-br from-[#131c31] via-[#131c31] to-[#0f2942] border border-cyan-500/35 p-5 shadow-xl shadow-cyan-950/30 mb-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider text-cyan-400">Заработок за месяц (чистыми)</span>
+            <span class="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-extrabold">Ставка ${stats.effectivePct}%</span>
+          </div>
+          <div class="text-3xl font-extrabold text-white mt-1 tracking-tight">${formatMoney(stats.totalNet)}</div>
+
+          <!-- Yearly Earnings Banner (Resets each calendar year) -->
+          <div class="mt-4 pt-3.5 border-t border-[#1e2d4a] grid grid-cols-2 gap-2.5">
+            <div class="p-2.5 rounded-2xl bg-[#0b1120]/80 border border-[#1e2d4a]">
+              <div class="text-[10px] font-semibold text-slate-400 uppercase">За ${year} год (чистыми)</div>
+              <div class="text-base font-extrabold text-emerald-400 mt-0.5">${formatMoney(yearStats.yearNet)}</div>
+            </div>
+            <div class="p-2.5 rounded-2xl bg-[#0b1120]/80 border border-[#1e2d4a]">
+              <div class="text-[10px] font-semibold text-slate-400 uppercase">Реализация за ${year} год</div>
+              <div class="text-base font-extrabold text-sky-300 mt-0.5">${formatMoney(yearStats.yearRealization)}</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card: Реализация (грязными) - СТРОГО ТОЛЬКО СНЯТЫЕ -->
+        <div class="rounded-2xl bg-[#131c31] border border-[#1e2d4a] p-4 mb-3">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-bold uppercase tracking-wider text-sky-400">Реализация (только снятые)</span>
+            <span class="text-base font-extrabold text-white">${formatMoney(stats.realizationGross)}</span>
+          </div>
+          <div class="text-[11px] text-cyan-300 font-semibold mb-2.5">${nextTierHint}</div>
+
+          <!-- 3-Tier Progress Bar (0 -> 40k -> 80k+) -->
+          <div class="relative w-full h-3 bg-[#0b1120] rounded-full overflow-hidden border border-[#1e2d4a]">
+            <div class="h-full bg-gradient-to-r from-cyan-500 via-sky-400 to-emerald-400 rounded-full transition-all duration-500" style="width: ${progressPct}%"></div>
+            <!-- 40k Marker -->
+            <div class="absolute top-0 bottom-0 w-0.5 bg-white/40" style="left: ${t1MarkerPct}%"></div>
+          </div>
+          <div class="flex items-center justify-between text-[10px] text-slate-400 mt-1.5 font-semibold">
+            <span>0 ₽ (${p1}%)</span>
+            <span class="${stats.realizationGross > t1 ? 'text-cyan-300 font-bold' : ''}">${Math.round(t1/1000)}к (${p2}%)</span>
+            <span class="${stats.realizationGross > t2 ? 'text-emerald-400 font-bold' : ''}">${Math.round(t2/1000)}к+ (${p3}%)</span>
+          </div>
+
+          ${stats.pendingRealizationGross > 0 ? `
+            <div onclick="state.pendingSubTab='deduct'; switchTab('pending');" class="mt-3 pt-2.5 border-t border-[#1e2d4a] flex items-center justify-between cursor-pointer">
+              <span class="text-[11px] text-amber-300/90 font-medium">⏳ Ожидает снятия (не в реализации):</span>
+              <span class="text-xs font-extrabold text-amber-400">+${formatMoney(stats.pendingRealizationGross)} ›</span>
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Detailed Monthly Breakdown -->
+        <div class="rounded-2xl bg-[#131c31] border border-[#1e2d4a] p-4 mb-3 space-y-2.5">
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Детальная разбивка за месяц</div>
+
+          <div class="flex items-center justify-between py-1">
+            <div>
+              <div class="text-xs font-bold text-white">От реализации (${stats.effectivePct}%)</div>
+              <div class="text-[10px] text-slate-400">Снято: ${stats.ptDeductedCount} ПТ + ${stats.groupDeductedCount} Гр (${formatMoney(stats.realizationGross)})</div>
+            </div>
+            <span class="text-sm font-extrabold text-emerald-400">+${formatMoney(stats.realizationNet)}</span>
+          </div>
+
+          <div class="h-px bg-[#1e2d4a]"></div>
+
+          <div class="space-y-1.5 text-xs">
+            <div class="flex items-center justify-between py-0.5">
+              <span class="text-slate-300">⏱ Дежурство (${stats.dutyHours} ч × ${state.settings.fixedRates.duty}₽)</span>
+              <span class="font-bold text-white">${formatMoney(stats.dutyNet)}</span>
+            </div>
+            <div class="flex items-center justify-between py-0.5">
+              <span class="text-slate-300">⚡ Смарт (${stats.smartQty} × ${state.settings.fixedRates.smart}₽)</span>
+              <span class="font-bold text-white">${formatMoney(stats.smartNet)}</span>
+            </div>
+            <div class="flex items-center justify-between py-0.5">
+              <span class="text-slate-300">💧 Аквааэробика (${stats.aquaQty} × ${state.settings.fixedRates.aqua}₽)</span>
+              <span class="font-bold text-white">${formatMoney(stats.aquaNet)}</span>
+            </div>
+            <div class="flex items-center justify-between py-0.5">
+              <span class="text-slate-300">🐋 Касатки (${stats.kasatkiQty} × ${state.settings.fixedRates.kasatki}₽)</span>
+              <span class="font-bold text-white">${formatMoney(stats.kasatkiNet)}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Unpaid Debts Warning -->
+        ${stats.unpaidCount > 0 ? `
+          <div onclick="state.pendingSubTab='unpaid'; switchTab('pending');" class="cursor-pointer rounded-2xl bg-rose-500/10 border border-rose-500/30 p-3.5 mb-3 flex items-center justify-between active:scale-[0.99] transition">
+            <div>
+              <div class="text-xs font-bold text-rose-300">⚠ Неоплаченные тренировки за месяц</div>
+              <div class="text-[11px] text-rose-200/80 mt-0.5">${stats.unpaidCount} зан. на сумму ${formatMoney(stats.unpaidSum)}</div>
+            </div>
+            <span class="text-rose-400 font-bold text-sm">›</span>
+          </div>
+        ` : ''}
+
+        <!-- Backup Controls -->
+        <div class="rounded-2xl bg-[#131c31] border border-[#1e2d4a] p-4">
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">Резервная копия</div>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="exportBackupJSON()" class="py-2.5 px-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] text-xs font-semibold text-sky-300 active:scale-95 transition">
+              💾 Экспорт JSON
+            </button>
+            <button onclick="openImportModal()" class="py-2.5 px-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] text-xs font-semibold text-sky-300 active:scale-95 transition">
+              📥 Импорт JSON
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 11. ADD ENTRY MODAL LOGIC (WITH ACTIVE BLOCKS PICKER)
+    // =========================================================================
+    function openAddModal(isoDate) {
+      haptic('light');
+      state.modalDate = isoDate;
+      state.modalSelectedBlockId = '';
+      const d = parseISODate(isoDate);
+      const wdIdx = d.getDay() === 0 ? 6 : d.getDay() - 1;
+      document.getElementById('modal-date-label').textContent = `${WEEKDAYS_FULL[wdIdx]}, ${formatShortDate(isoDate)}`;
+      document.getElementById('add-modal').classList.remove('hidden');
+      setAddCategory(state.modalCategory);
+    }
+
+    function closeAddModal() {
+      document.getElementById('add-modal').classList.add('hidden');
+    }
+
+    function setAddCategory(cat) {
+      state.modalCategory = cat;
+      state.modalSelectedBlockId = '';
+      ['pt', 'group', 'duty', 'fixed'].forEach(c => {
+        const btn = document.getElementById(`cat-btn-${c}`);
+        if (c === cat) {
+          btn.className = 'cat-tab py-2 rounded-xl text-xs font-extrabold bg-cyan-500 text-[#0b1120] shadow-md transition';
+        } else {
+          btn.className = 'cat-tab py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-slate-200 transition';
+        }
+      });
+      renderAddModalBody();
+    }
+
+    function selectBlockInAddModal(blockId) {
+      state.modalSelectedBlockId = blockId;
+      if (blockId) {
+        const blk = state.blocks.find(b => b.id === blockId);
+        if (blk) {
+          if (blk.category === 'pt' && blk.ptType) state.modalPtType = blk.ptType;
+          if (blk.category === 'pt') state.modalPtPkg = blk.total;
+          if (blk.category === 'group') state.modalGroupPkg = blk.total;
+        }
+      }
+      renderAddModalBody();
+    }
+
+    function renderAddModalBody() {
+      const body = document.getElementById('add-modal-body');
+
+      if (state.modalCategory === 'pt') {
+        const ptBlocks = state.blocks.filter(b => b.category === 'pt');
+        const selectedBlk = state.blocks.find(b => b.id === state.modalSelectedBlockId);
+        const ptTypes = state.settings.ptTypes;
+        const curType = ptTypes[state.modalPtType] || ptTypes.pt_swim_60;
+        const availPkgs = Object.keys(curType.packages).map(Number);
+
+        let autoPrice = 0;
+        if (selectedBlk) {
+          autoPrice = selectedBlk.pricePerSession;
+        } else {
+          if (!availPkgs.includes(state.modalPtPkg) && state.modalPtPkg !== 'custom') {
+            state.modalPtPkg = availPkgs[0];
+          }
+          const pkgPrice = curType.packages[state.modalPtPkg] || curType.packages[availPkgs[0]];
+          autoPrice = getPerSessionPrice(pkgPrice, typeof state.modalPtPkg === 'number' ? state.modalPtPkg : availPkgs[0]);
+        }
+
+        body.innerHTML = `
+          ${ptBlocks.length ? `
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Активные блоки ПТ (нажмите для выбора)</label>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" onclick="selectBlockInAddModal('')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${!state.modalSelectedBlockId ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
+                  + Новый клиент
+                </button>
+                ${ptBlocks.map(b => {
+                  const st = getBlockStats(b);
+                  const isSel = state.modalSelectedBlockId === b.id;
+                  return `
+                    <button type="button" onclick="selectBlockInAddModal('${b.id}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-sky-300'}">
+                      ${escapeHTML(b.client)} • ост. ${st.remaining}/${st.total}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${selectedBlk ? `
+            <div class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30">
+              <div class="text-sm font-extrabold text-white">${escapeHTML(selectedBlk.client)}</div>
+              <div class="text-xs text-cyan-300 mt-0.5">${ptTypes[selectedBlk.ptType]?.name || 'ПТ'} • Блок ${selectedBlk.total}</div>
+              <div class="mt-1.5">${getBlockBadgeHTML(selectedBlk.id)}</div>
+            </div>
+          ` : `
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия нового клиента</label>
+              <input id="inp-pt-client" type="text" placeholder="Например: Смирнов" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Вид ПТ</label>
+              <select id="inp-pt-type" onchange="state.modalPtType=this.value; renderAddModalBody();" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500">
+                ${Object.entries(ptTypes).map(([key, val]) => `<option value="${key}" ${key === state.modalPtType ? 'selected' : ''}>${val.name}</option>`).join('')}
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Размер блока (создастся автоматически)</label>
+              <div class="grid grid-cols-4 gap-2">
+                ${availPkgs.map(p => `
+                  <button type="button" onclick="state.modalPtPkg=${p}; renderAddModalBody();" class="py-2 rounded-xl text-xs font-bold border transition ${state.modalPtPkg === p ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
+                    ${p} зан.
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          `}
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">Цена за 1 тренировку (грязными, ₽)</label>
+            <input id="inp-pt-price" type="number" step="0.5" value="${autoPrice}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm font-bold text-sky-300 focus:outline-none focus:border-cyan-500" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <label class="flex items-center gap-2.5 p-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] cursor-pointer">
+              <input id="inp-pt-deducted" type="checkbox" class="w-4 h-4 accent-emerald-500 rounded" />
+              <span class="text-xs font-semibold text-slate-200">Уже снято</span>
+            </label>
+            <label class="flex items-center gap-2.5 p-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] cursor-pointer">
+              <input id="inp-pt-paid" type="checkbox" checked class="w-4 h-4 accent-emerald-500 rounded" />
+              <span class="text-xs font-semibold text-slate-200">Оплачено</span>
+            </label>
+          </div>
+        `;
+      } else if (state.modalCategory === 'group') {
+        const grBlocks = state.blocks.filter(b => b.category === 'group');
+        const selectedBlk = state.blocks.find(b => b.id === state.modalSelectedBlockId);
+        const pkgs = Object.keys(state.settings.groupPackages).map(Number);
+        const autoPrice = selectedBlk
+          ? selectedBlk.pricePerSession
+          : getPerSessionPrice(state.settings.groupPackages[state.modalGroupPkg] || 500, state.modalGroupPkg);
+
+        body.innerHTML = `
+          ${grBlocks.length ? `
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Активные блоки Фан-клуба</label>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" onclick="selectBlockInAddModal('')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${!state.modalSelectedBlockId ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
+                  + Новый участник
+                </button>
+                ${grBlocks.map(b => {
+                  const st = getBlockStats(b);
+                  const isSel = state.modalSelectedBlockId === b.id;
+                  return `
+                    <button type="button" onclick="selectBlockInAddModal('${b.id}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-cyan-300'}">
+                      ${escapeHTML(b.client)} • ост. ${st.remaining}/${st.total}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${selectedBlk ? `
+            <div class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30">
+              <div class="text-sm font-extrabold text-white">${escapeHTML(selectedBlk.client)}</div>
+              <div class="text-xs text-cyan-300 mt-0.5">Фан-клуб 45 мин • Блок ${selectedBlk.total}</div>
+              <div class="mt-1.5">${getBlockBadgeHTML(selectedBlk.id)}</div>
+            </div>
+          ` : `
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия (можно нескольких через запятую)</label>
+              <input id="inp-gr-client" type="text" placeholder="Иванов, Сидоров" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Тариф Фан-клуб (45 мин, за 1 чел)</label>
+              <div class="grid grid-cols-4 gap-2">
+                ${pkgs.map(p => `
+                  <button type="button" onclick="state.modalGroupPkg=${p}; renderAddModalBody();" class="py-2 rounded-xl text-xs font-bold border transition ${state.modalGroupPkg === p ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
+                    ${p} зан.
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          `}
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">Цена за 1 человека (грязными, ₽)</label>
+            <input id="inp-gr-price" type="number" step="0.5" value="${autoPrice}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm font-bold text-cyan-300 focus:outline-none focus:border-cyan-500" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <label class="flex items-center gap-2.5 p-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] cursor-pointer">
+              <input id="inp-gr-deducted" type="checkbox" class="w-4 h-4 accent-emerald-500 rounded" />
+              <span class="text-xs font-semibold text-slate-200">Уже снято</span>
+            </label>
+            <label class="flex items-center gap-2.5 p-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] cursor-pointer">
+              <input id="inp-gr-paid" type="checkbox" checked class="w-4 h-4 accent-emerald-500 rounded" />
+              <span class="text-xs font-semibold text-slate-200">Оплачено</span>
+            </label>
+          </div>
+        `;
+      } else if (state.modalCategory === 'duty') {
+        const rate = state.settings.fixedRates.duty;
+        body.innerHTML = `
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">Часы дежурства (${rate}₽/час чистыми)</label>
+            <input id="inp-duty-hours" type="number" step="0.5" min="0.5" value="2" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-base font-bold text-white focus:outline-none focus:border-cyan-500" />
+            <div class="grid grid-cols-5 gap-1.5 mt-2.5">
+              ${[1, 1.5, 2, 3, 4].map(h => `
+                <button type="button" onclick="document.getElementById('inp-duty-hours').value=${h}" class="py-2 rounded-xl bg-[#0b1120] border border-[#1e2d4a] text-xs font-bold text-sky-300 active:scale-95 transition">${h} ч</button>
+              `).join('')}
+            </div>
+          </div>
+          <label class="flex items-center gap-2.5 p-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] cursor-pointer">
+            <input id="inp-duty-deducted" type="checkbox" class="w-4 h-4 accent-emerald-500 rounded" />
+            <span class="text-xs font-semibold text-slate-200">Уже снято</span>
+          </label>
+        `;
+      } else {
+        const r = state.settings.fixedRates;
+        body.innerHTML = `
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">Доп. занятие (сразу в чистые)</label>
+            <div class="space-y-2">
+              ${[
+                { id: 'smart', name: '⚡ Смарт', rate: r.smart },
+                { id: 'aqua', name: '💧 Аквааэробика', rate: r.aqua },
+                { id: 'kasatki', name: '🐋 Касатки', rate: r.kasatki }
+              ].map(f => `
+                <button type="button" onclick="state.modalFixedType='${f.id}'; renderAddModalBody();" class="w-full p-3.5 rounded-xl border flex items-center justify-between transition ${state.modalFixedType === f.id ? 'bg-emerald-500/15 border-emerald-500 text-white' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
+                  <span class="text-sm font-bold">${f.name}</span>
+                  <span class="text-sm font-extrabold text-emerald-400">${f.rate} ₽</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">Количество занятий</label>
+            <input id="inp-fixed-qty" type="number" min="1" step="1" value="1" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-base font-bold text-white focus:outline-none focus:border-cyan-500" />
+          </div>
+        `;
+      }
+    }
+
+    function submitAddEntry() {
+      const date = state.modalDate;
+
+      if (state.modalCategory === 'pt') {
+        const price = parseFloat(document.getElementById('inp-pt-price').value) || 0;
+        const deducted = document.getElementById('inp-pt-deducted').checked;
+        const paid = document.getElementById('inp-pt-paid').checked;
+
+        let blockId = state.modalSelectedBlockId;
+        let client = '';
+        let ptType = state.modalPtType;
+        let pkg = state.modalPtPkg;
+
+        if (blockId) {
+          const blk = state.blocks.find(b => b.id === blockId);
+          client = blk.client;
+          ptType = blk.ptType;
+          pkg = blk.total;
+        } else {
+          client = (document.getElementById('inp-pt-client').value || '').trim();
+          if (!client) {
+            showToast('Введите фамилию клиента', 'error');
+            return;
+          }
+          // Auto-create block for new client if pkg > 1
+          if (pkg > 1) {
+            const newBlk = {
+              id: uid(),
+              client,
+              category: 'pt',
+              ptType,
+              total: pkg,
+              initialUsed: 0,
+              pricePerSession: price,
+              createdAt: date
+            };
+            state.blocks.push(newBlk);
+            blockId = newBlk.id;
+          }
+        }
+
+        state.entries.push({
+          id: uid(), date, category: 'pt', client, blockId: blockId || null,
+          ptType, pkg, price, deducted, paid
+        });
+
+      } else if (state.modalCategory === 'group') {
+        const price = parseFloat(document.getElementById('inp-gr-price').value) || 0;
+        const deducted = document.getElementById('inp-gr-deducted').checked;
+        const paid = document.getElementById('inp-gr-paid').checked;
+
+        if (state.modalSelectedBlockId) {
+          const blk = state.blocks.find(b => b.id === state.modalSelectedBlockId);
+          state.entries.push({
+            id: uid(), date, category: 'group', client: blk.client, blockId: blk.id,
+            pkg: blk.total, price, deducted, paid
+          });
+        } else {
+          const rawClients = (document.getElementById('inp-gr-client').value || '').trim();
+          if (!rawClients) {
+            showToast('Введите фамилию участника', 'error');
+            return;
+          }
+          const names = rawClients.split(',').map(s => s.trim()).filter(Boolean);
+          names.forEach(client => {
+            let blockId = null;
+            if (state.modalGroupPkg > 1) {
+              const newBlk = {
+                id: uid(),
+                client,
+                category: 'group',
+                ptType: null,
+                total: state.modalGroupPkg,
+                initialUsed: 0,
+                pricePerSession: price,
+                createdAt: date
+              };
+              state.blocks.push(newBlk);
+              blockId = newBlk.id;
+            }
+            state.entries.push({
+              id: uid(), date, category: 'group', client, blockId,
+              pkg: state.modalGroupPkg, price, deducted, paid
+            });
+          });
+        }
+
+      } else if (state.modalCategory === 'duty') {
+        const hours = parseFloat(document.getElementById('inp-duty-hours').value);
+        if (!hours || hours <= 0) {
+          showToast('Укажите количество часов', 'error');
+          return;
+        }
+        const deducted = document.getElementById('inp-duty-deducted').checked;
+        state.entries.push({
+          id: uid(), date, category: 'duty', hours,
+          price: hours * state.settings.fixedRates.duty, deducted, paid: true
+        });
+      } else {
+        const qty = parseInt(document.getElementById('inp-fixed-qty').value, 10) || 1;
+        const rate = state.settings.fixedRates[state.modalFixedType] || 500;
+        state.entries.push({
+          id: uid(), date, category: 'fixed', fixedType: state.modalFixedType,
+          qty, price: qty * rate, deducted: true, paid: true
+        });
+      }
+
+      state.expandedDays[date] = true;
+      saveState();
+      closeAddModal();
+      haptic('success');
+      showToast('Запись добавлена', 'success');
+      render();
+    }
+
+    // =========================================================================
+    // 12. CREATE / RENEW BLOCK MODAL
+    // =========================================================================
+    function openBlockModal(clientPreset = '', cat = 'pt', ptType = 'pt_swim_60', pkg = 10) {
+      haptic('light');
+      state.blockModalClientPreset = clientPreset;
+      state.blockModalCategory = cat || 'pt';
+      state.blockModalPtType = ptType || 'pt_swim_60';
+      state.blockModalPkg = pkg || (cat === 'group' ? 8 : 10);
+      document.getElementById('block-modal-title').textContent = clientPreset ? `Продлить блок: ${clientPreset}` : 'Новый блок тренировок';
+      renderBlockModalBody();
+      document.getElementById('block-modal').classList.remove('hidden');
+    }
+
+    function closeBlockModal() {
+      document.getElementById('block-modal').classList.add('hidden');
+    }
+
+    function renderBlockModalBody() {
+      const body = document.getElementById('block-modal-body');
+      const isPt = state.blockModalCategory === 'pt';
+      const ptTypes = state.settings.ptTypes;
+      const curType = ptTypes[state.blockModalPtType] || ptTypes.pt_swim_60;
+      const availPkgs = isPt ? Object.keys(curType.packages).map(Number) : Object.keys(state.settings.groupPackages).map(Number);
+
+      let autoPrice = 0;
+      if (isPt) {
+        const total = curType.packages[state.blockModalPkg] || curType.packages[availPkgs[0]];
+        autoPrice = getPerSessionPrice(total, curType.packages[state.blockModalPkg] ? state.blockModalPkg : availPkgs[0]);
+      } else {
+        const total = state.settings.groupPackages[state.blockModalPkg] || state.settings.groupPackages[availPkgs[0]];
+        autoPrice = getPerSessionPrice(total, state.settings.groupPackages[state.blockModalPkg] ? state.blockModalPkg : availPkgs[0]);
+      }
+
+      body.innerHTML = `
+        <div class="grid grid-cols-2 gap-1.5 bg-[#0b1120] p-1 rounded-2xl border border-[#1e2d4a]">
+          <button type="button" onclick="state.blockModalCategory='pt'; state.blockModalPkg=10; renderBlockModalBody();" class="py-2 rounded-xl text-xs font-bold transition ${isPt ? 'bg-cyan-500 text-[#0b1120]' : 'text-slate-400'}">ПТ / Сплит</button>
+          <button type="button" onclick="state.blockModalCategory='group'; state.blockModalPkg=8; renderBlockModalBody();" class="py-2 rounded-xl text-xs font-bold transition ${!isPt ? 'bg-cyan-500 text-[#0b1120]' : 'text-slate-400'}">Фан-клуб</button>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия клиента</label>
+          <input id="blk-client" type="text" value="${escapeHTML(state.blockModalClientPreset)}" placeholder="Например: Кузнецов" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
+        </div>
+
+        ${isPt ? `
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">Вид тренировки</label>
+            <select id="blk-pt-type" onchange="state.blockModalPtType=this.value; renderBlockModalBody();" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500">
+              ${Object.entries(ptTypes).map(([key, val]) => `<option value="${key}" ${key === state.blockModalPtType ? 'selected' : ''}>${val.name}</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-400 mb-1.5">Количество тренировок в блоке</label>
+          <div class="grid grid-cols-4 gap-2 mb-2">
+            ${availPkgs.map(p => `
+              <button type="button" onclick="state.blockModalPkg=${p}; renderBlockModalBody();" class="py-2 rounded-xl text-xs font-bold border transition ${state.blockModalPkg === p ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
+                ${p} зан.
+              </button>
+            `).join('')}
+          </div>
+          <input id="blk-total" type="number" min="1" value="${state.blockModalPkg}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-cyan-500" placeholder="Или введите своё число" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">Уже использовано</label>
+            <input id="blk-init-used" type="number" min="0" value="0" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-cyan-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1.5">Цена за 1 зан. (₽)</label>
+            <input id="blk-price" type="number" step="0.5" value="${autoPrice}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-2.5 text-sm font-bold text-sky-300 focus:outline-none focus:border-cyan-500" />
+          </div>
+        </div>
+      `;
+    }
+
+    function submitNewBlock() {
+      const client = (document.getElementById('blk-client').value || '').trim();
+      const total = parseInt(document.getElementById('blk-total').value, 10);
+      const initUsed = parseInt(document.getElementById('blk-init-used').value, 10) || 0;
+      const price = parseFloat(document.getElementById('blk-price').value) || 0;
+
+      if (!client) {
+        showToast('Введите фамилию клиента', 'error');
+        return;
+      }
+      if (!total || total <= 0) {
+        showToast('Укажите размер блока', 'error');
+        return;
+      }
+
+      state.blocks.push({
+        id: uid(),
+        client,
+        category: state.blockModalCategory,
+        ptType: state.blockModalCategory === 'pt' ? state.blockModalPtType : null,
+        total,
+        initialUsed: Math.max(0, Math.min(total, initUsed)),
+        pricePerSession: price,
+        createdAt: todayISO
+      });
+
+      saveState();
+      closeBlockModal();
+      haptic('success');
+      showToast(`Блок для ${client} создан`, 'success');
+      render();
+    }
+
+    // =========================================================================
+    // 13. SETTINGS MODAL & DATA BACKUP
+    // =========================================================================
+    function openSettingsModal() {
+      haptic('light');
+      const s = state.settings;
+      const t = s.tiers;
+      const hasDemo = state.entries.some(e => e.isDemo) || state.blocks.some(b => b.isDemo);
+      const body = document.getElementById('settings-modal-body');
+
+      body.innerHTML = `
+        <div class="space-y-3">
+          <div class="text-xs font-bold uppercase tracking-wider text-cyan-400">Шкала процентов от реализации</div>
+          <div class="grid grid-cols-2 gap-1.5 bg-[#0b1120] p-1 rounded-2xl border border-[#1e2d4a]">
+            <button type="button" onclick="state.settings.scaleMode='threshold'; openSettingsModal();" class="py-2 rounded-xl text-[11px] font-bold transition ${s.scaleMode === 'threshold' ? 'bg-cyan-500 text-[#0b1120]' : 'text-slate-400'}">От всей суммы</button>
+            <button type="button" onclick="state.settings.scaleMode='stepped'; openSettingsModal();" class="py-2 rounded-xl text-[11px] font-bold transition ${s.scaleMode === 'stepped' ? 'bg-cyan-500 text-[#0b1120]' : 'text-slate-400'}">По ступеням</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Порог 1 (₽)</label>
+              <input id="set-t1" type="number" value="${t.t1}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3 py-2 text-sm font-bold text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Порог 2 (₽)</label>
+              <input id="set-t2" type="number" value="${t.t2}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3 py-2 text-sm font-bold text-white" />
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">До 40к (%)</label>
+              <input id="set-p1" type="number" value="${t.p1}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3 py-2 text-sm font-bold text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">40–80к (%)</label>
+              <input id="set-p2" type="number" value="${t.p2}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3 py-2 text-sm font-bold text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">80к+ (%)</label>
+              <input id="set-p3" type="number" value="${t.p3}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3 py-2 text-sm font-bold text-white" />
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-3 pt-3 border-t border-[#1e2d4a]">
+          <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Фиксированные ставки (чистыми, ₽)</div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Дежурство (1 час)</label>
+              <input id="set-rate-duty" type="number" value="${s.fixedRates.duty}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3 py-2 text-sm font-bold text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Смарт</label>
+              <input id="set-rate-smart" type="number" value="${s.fixedRates.smart}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3 py-2 text-sm font-bold text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Аквааэробика</label>
+              <input id="set-rate-aqua" type="number" value="${s.fixedRates.aqua}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3 py-2 text-sm font-bold text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Касатки</label>
+              <input id="set-rate-kasatki" type="number" value="${s.fixedRates.kasatki}" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3 py-2 text-sm font-bold text-white" />
+            </div>
+          </div>
+        </div>
+
+        ${hasDemo ? `
+          <div class="pt-3 border-t border-[#1e2d4a]">
+            <button type="button" onclick="clearDemoData()" class="w-full py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold active:scale-95 transition">
+              🗑 Очистить демо-данные
+            </button>
+          </div>
+        ` : ''}
+      `;
+      document.getElementById('settings-modal').classList.remove('hidden');
+    }
+
+    function closeSettingsModal() {
+      document.getElementById('settings-modal').classList.add('hidden');
+    }
+
+    function saveSettingsFromModal() {
+      state.settings.tiers.t1 = parseFloat(document.getElementById('set-t1').value) || 40000;
+      state.settings.tiers.t2 = parseFloat(document.getElementById('set-t2').value) || 80000;
+      state.settings.tiers.p1 = parseFloat(document.getElementById('set-p1').value) || 40;
+      state.settings.tiers.p2 = parseFloat(document.getElementById('set-p2').value) || 45;
+      state.settings.tiers.p3 = parseFloat(document.getElementById('set-p3').value) || 50;
+
+      state.settings.fixedRates.duty = parseFloat(document.getElementById('set-rate-duty').value) || 65;
+      state.settings.fixedRates.smart = parseFloat(document.getElementById('set-rate-smart').value) || 500;
+      state.settings.fixedRates.aqua = parseFloat(document.getElementById('set-rate-aqua').value) || 500;
+      state.settings.fixedRates.kasatki = parseFloat(document.getElementById('set-rate-kasatki').value) || 400;
+
+      saveState();
+      closeSettingsModal();
+      haptic('success');
+      showToast('Настройки сохранены', 'success');
+      render();
+    }
+
+    function resetDefaultSettings() {
+      state.settings = getDefaultSettings();
+      saveState();
+      openSettingsModal();
+      showToast('Настройки сброшены по умолчанию', 'info');
+    }
+
+    function clearDemoData() {
+      closeSettingsModal();
+      openConfirmModal(
+        'Очистить демо-данные?',
+        'Все тестовые записи и демо-блоки будут удалены. Ваши собственные данные останутся.',
+        () => {
+          state.entries = state.entries.filter(e => !e.isDemo);
+          state.blocks = state.blocks.filter(b => !b.isDemo);
+          saveState();
+          haptic('success');
+          showToast('Демо-данные очищены', 'success');
+          render();
+        },
+        'Очистить',
+        'bg-amber-500'
+      );
+    }
+
+    function exportBackupJSON() {
+      const json = JSON.stringify({ settings: state.settings, blocks: state.blocks, entries: state.entries }, null, 2);
+      const ta = document.createElement('textarea');
+      ta.value = json;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('Резервная копия (JSON) скопирована!', 'success');
+      } catch (e) {
+        showToast('Не удалось скопировать JSON', 'error');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function openImportModal() {
+      document.getElementById('import-json-input').value = '';
+      document.getElementById('import-modal').classList.remove('hidden');
+    }
+
+    function closeImportModal() {
+      document.getElementById('import-modal').classList.add('hidden');
+    }
+
+    function performImportJSON() {
+      const raw = document.getElementById('import-json-input').value.trim();
+      if (!raw) {
+        showToast('Вставьте JSON-код', 'error');
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed.entries)) throw new Error('Invalid format');
+        state.entries = parsed.entries;
+        state.blocks = Array.isArray(parsed.blocks) ? parsed.blocks : [];
+        if (parsed.settings) {
+          state.settings = Object.assign(getDefaultSettings(), parsed.settings);
+        }
+        saveState();
+        closeImportModal();
+        haptic('success');
+        showToast('Данные успешно восстановлены!', 'success');
+        render();
+      } catch (e) {
+        showToast('Ошибка формата JSON', 'error');
+      }
+    }
+
+    // =========================================================================
+    // 14. UTILS & BOOTSTRAP
+    // =========================================================================
+    function escapeHTML(str) {
+      return String(str).replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    function escapeJS(str) {
+      return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      render();
+    });
+  </script>
+</body>
+</html>

@@ -257,6 +257,14 @@
       }
     }
 
+    function hasCloudStorage() {
+      try {
+        return !!(tg && tg.CloudStorage && typeof tg.CloudStorage.getItem === 'function' && (!tg.isVersionAtLeast || tg.isVersionAtLeast('6.9')));
+      } catch (e) {
+        return false;
+      }
+    }
+
     function haptic(type = 'light') {
       try {
         if (tg && tg.HapticFeedback) {
@@ -271,6 +279,9 @@
     // 2. DEFAULT PRICE LIST & SETTINGS
     // =========================================================================
     const STORAGE_KEY = 'swim_coach_data_v3';
+    const CLOUD_META_KEY = 'swim_v3_meta';
+    const CLOUD_CHUNK_PREFIX = 'swim_v3_';
+    const CLOUD_CHUNK_SIZE = 3500;
 
     function getDefaultSettings() {
       return {
@@ -388,7 +399,7 @@
     }
 
     // =========================================================================
-    // 4. APPLICATION STATE & STORAGE
+    // 4. APPLICATION STATE & STORAGE (LOCAL + TELEGRAM CLOUDSTORAGE)
     // =========================================================================
     const todayISO = toISODate(new Date());
 
@@ -408,14 +419,20 @@
       settings: getDefaultSettings(),
       blocks: [],
       entries: [],
+      updatedAt: 0,
+      syncStatus: hasCloudStorage() ? 'syncing' : 'local', // 'local' | 'syncing' | 'synced' | 'error'
       // Add Entry Modal state
       modalDate: todayISO,
       modalCategory: 'pt',
-      modalSelectedBlockId: '',     // '' means create new client/block
+      modalSelectedBlockId: '',     // '' means new or one-off client
+      modalClientInput: '',         // Preserves typed surname across PT type / pkg switches!
+      modalGroupClientInput: '',    // Preserves typed surname in Group tab!
       modalPtType: 'pt_swim_60',
       modalPtPkg: 10,
       modalGroupPkg: 8,
       modalFixedType: 'smart',
+      modalDeducted: false,
+      modalPaid: true,
       // New/Renew Block Modal state
       blockModalCategory: 'pt',
       blockModalPtType: 'pt_swim_60',
@@ -423,40 +440,250 @@
       blockModalClientPreset: ''
     };
 
-    function loadState() {
+    function mergeSettings(parsedSettings) {
+      const def = getDefaultSettings();
+      if (!parsedSettings) return def;
+      const merged = Object.assign(def, parsedSettings);
+      merged.tiers = Object.assign(def.tiers, parsedSettings.tiers || {});
+      merged.fixedRates = Object.assign(def.fixedRates, parsedSettings.fixedRates || {});
+      return merged;
+    }
+
+    function loadLocalState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (parsed.settings) {
-            const def = getDefaultSettings();
-            state.settings = Object.assign(def, parsed.settings);
-            state.settings.tiers = Object.assign(def.tiers, parsed.settings.tiers || {});
-            state.settings.fixedRates = Object.assign(def.fixedRates, parsed.settings.fixedRates || {});
-          }
+          state.settings = mergeSettings(parsed.settings);
           if (Array.isArray(parsed.blocks)) state.blocks = parsed.blocks;
           if (Array.isArray(parsed.entries)) state.entries = parsed.entries;
+          state.updatedAt = Number(parsed.updatedAt) || (state.entries.length || state.blocks.length ? Date.now() : 0);
           return;
         }
       } catch (e) {
-        console.error('Failed to load state:', e);
+        console.error('Failed to load local state:', e);
       }
-      // First launch: completely clean state (no demo data)
       state.blocks = [];
       state.entries = [];
-      saveState();
+      state.updatedAt = 0;
+    }
+
+    function buildPayload() {
+      return {
+        settings: state.settings,
+        blocks: state.blocks,
+        entries: state.entries,
+        updatedAt: state.updatedAt
+      };
+    }
+
+    function saveLocalOnly() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(buildPayload()));
+      } catch (e) {
+        console.error('Failed to save local state:', e);
+      }
+    }
+
+    // Promise wrappers for Telegram CloudStorage
+    function cloudGetItem(key) {
+      return new Promise((resolve, reject) => {
+        if (!hasCloudStorage()) return resolve(null);
+        tg.CloudStorage.getItem(key, (err, val) => {
+          if (err) reject(err);
+          else resolve(val || null);
+        });
+      });
+    }
+
+    function cloudGetItems(keys) {
+      return new Promise((resolve, reject) => {
+        if (!hasCloudStorage() || !keys.length) return resolve({});
+        tg.CloudStorage.getItems(keys, (err, vals) => {
+          if (err) reject(err);
+          else resolve(vals || {});
+        });
+      });
+    }
+
+    function cloudSetItem(key, value) {
+      return new Promise((resolve, reject) => {
+        if (!hasCloudStorage()) return resolve();
+        tg.CloudStorage.setItem(key, value, (err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+    }
+
+    function cloudRemoveItems(keys) {
+      return new Promise((resolve, reject) => {
+        if (!hasCloudStorage() || !keys.length) return resolve();
+        tg.CloudStorage.removeItems(keys, (err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+    }
+
+    let cloudSaveTimer = null;
+    let lastKnownCloudChunks = 0;
+
+    async function pushToCloud() {
+      if (!hasCloudStorage()) {
+        state.syncStatus = 'local';
+        updateSyncBadgeUI();
+        return;
+      }
+      state.syncStatus = 'syncing';
+      updateSyncBadgeUI();
+      try {
+        const jsonStr = JSON.stringify(buildPayload());
+        const chunks = [];
+        for (let i = 0; i < jsonStr.length; i += CLOUD_CHUNK_SIZE) {
+          chunks.push(jsonStr.slice(i, i + CLOUD_CHUNK_SIZE));
+        }
+        // Write all chunks
+        await Promise.all(chunks.map((chunk, idx) => cloudSetItem(CLOUD_CHUNK_PREFIX + idx, chunk)));
+        // Write meta
+        const meta = JSON.stringify({ chunks: chunks.length, updatedAt: state.updatedAt });
+        await cloudSetItem(CLOUD_META_KEY, meta);
+
+        // Clean up leftover old chunk keys if data shrank
+        if (lastKnownCloudChunks > chunks.length) {
+          const toRemove = [];
+          for (let i = chunks.length; i < lastKnownCloudChunks; i++) {
+            toRemove.push(CLOUD_CHUNK_PREFIX + i);
+          }
+          await cloudRemoveItems(toRemove);
+        }
+        lastKnownCloudChunks = chunks.length;
+        state.syncStatus = 'synced';
+      } catch (e) {
+        console.error('Cloud push failed:', e);
+        state.syncStatus = 'error';
+      }
+      updateSyncBadgeUI();
+    }
+
+    async function syncWithCloud(manual = false) {
+      if (!hasCloudStorage()) {
+        state.syncStatus = 'local';
+        updateSyncBadgeUI();
+        if (manual) showToast('Открыто вне Telegram — данные сохраняются локально', 'info');
+        return;
+      }
+
+      state.syncStatus = 'syncing';
+      updateSyncBadgeUI();
+
+      try {
+        const metaRaw = await cloudGetItem(CLOUD_META_KEY);
+        const localHasData = state.entries.length > 0 || state.blocks.length > 0;
+
+        if (!metaRaw) {
+          // Cloud is empty
+          if (localHasData) {
+            if (!state.updatedAt) state.updatedAt = Date.now();
+            saveLocalOnly();
+            await pushToCloud();
+            if (manual) showToast('Локальные данные загружены в облако ☁️', 'success');
+          } else {
+            state.syncStatus = 'synced';
+            updateSyncBadgeUI();
+            if (manual) showToast('Облако синхронизировано ☁️', 'success');
+          }
+          return;
+        }
+
+        const meta = JSON.parse(metaRaw);
+        const numChunks = Number(meta.chunks) || 0;
+        const cloudUpdatedAt = Number(meta.updatedAt) || 0;
+        lastKnownCloudChunks = numChunks;
+
+        if (numChunks === 0) {
+          if (localHasData) {
+            if (!state.updatedAt) state.updatedAt = Date.now();
+            saveLocalOnly();
+            await pushToCloud();
+          } else {
+            state.syncStatus = 'synced';
+            updateSyncBadgeUI();
+          }
+          return;
+        }
+
+        const keys = [];
+        for (let i = 0; i < numChunks; i++) keys.push(CLOUD_CHUNK_PREFIX + i);
+        const items = await cloudGetItems(keys);
+        let fullStr = '';
+        for (let i = 0; i < numChunks; i++) {
+          if (typeof items[CLOUD_CHUNK_PREFIX + i] === 'string') {
+            fullStr += items[CLOUD_CHUNK_PREFIX + i];
+          }
+        }
+
+        const cloudData = fullStr ? JSON.parse(fullStr) : null;
+        const cloudHasData = cloudData && ((Array.isArray(cloudData.entries) && cloudData.entries.length > 0) || (Array.isArray(cloudData.blocks) && cloudData.blocks.length > 0));
+
+        if (cloudData && (!localHasData || cloudUpdatedAt > state.updatedAt)) {
+          // Cloud is newer or local is empty -> apply cloud data
+          state.settings = mergeSettings(cloudData.settings);
+          state.blocks = Array.isArray(cloudData.blocks) ? cloudData.blocks : [];
+          state.entries = Array.isArray(cloudData.entries) ? cloudData.entries : [];
+          state.updatedAt = cloudUpdatedAt || Date.now();
+          saveLocalOnly();
+          state.syncStatus = 'synced';
+          render();
+          if (manual || cloudHasData) showToast('Данные обновлены из облака Telegram ☁️', 'success');
+        } else if (localHasData && (!cloudHasData || state.updatedAt > cloudUpdatedAt)) {
+          // Local is newer -> push to cloud immediately
+          if (!state.updatedAt) state.updatedAt = Date.now();
+          saveLocalOnly();
+          await pushToCloud();
+          if (manual) showToast('Данные отправлены в облако ☁️', 'success');
+        } else {
+          state.syncStatus = 'synced';
+          updateSyncBadgeUI();
+          if (manual) showToast('Всё уже синхронизировано ☁️', 'success');
+        }
+      } catch (e) {
+        console.error('Cloud sync failed:', e);
+        state.syncStatus = 'error';
+        updateSyncBadgeUI();
+        if (manual) showToast('Ошибка синхронизации с облаком', 'error');
+      }
     }
 
     function saveState() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-          settings: state.settings,
-          blocks: state.blocks,
-          entries: state.entries
-        }));
-      } catch (e) {
-        console.error('Failed to save state:', e);
+      state.updatedAt = Date.now();
+      saveLocalOnly();
+      if (hasCloudStorage()) {
+        state.syncStatus = 'syncing';
+        updateSyncBadgeUI();
+        clearTimeout(cloudSaveTimer);
+        cloudSaveTimer = setTimeout(() => {
+          pushToCloud();
+        }, 350);
       }
+    }
+
+    function getSyncBadgeHTML() {
+      if (state.syncStatus === 'synced') {
+        return `<button onclick="syncWithCloud(true)" class="sync-badge px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold active:scale-95 transition">☁️ Облако ОК</button>`;
+      }
+      if (state.syncStatus === 'syncing') {
+        return `<button onclick="syncWithCloud(true)" class="sync-badge px-2.5 py-1 rounded-xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-[11px] font-bold active:scale-95 transition">🔄 Синхр...</button>`;
+      }
+      if (state.syncStatus === 'error') {
+        return `<button onclick="syncWithCloud(true)" class="sync-badge px-2.5 py-1 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-[11px] font-bold active:scale-95 transition">⚠ Повторить</button>`;
+      }
+      return `<button onclick="syncWithCloud(true)" class="sync-badge px-2.5 py-1 rounded-xl bg-[#131c31] border border-[#1e2d4a] text-slate-400 text-[11px] font-bold active:scale-95 transition">💾 Локально</button>`;
+    }
+
+    function updateSyncBadgeUI() {
+      const container = document.getElementById('sync-badge-slot');
+      if (container) container.innerHTML = getSyncBadgeHTML();
     }
 
     // =========================================================================
@@ -502,7 +729,7 @@
     }
 
     // =========================================================================
-    // 6. BLOCK STATS & FINANCIAL CALCULATIONS
+    // 6. BLOCK STATS, ONE-OFF CLIENTS & FINANCIAL CALCULATIONS
     // =========================================================================
     function getBlockStats(block) {
       if (!block) return null;
@@ -522,8 +749,13 @@
       };
     }
 
-    function getBlockBadgeHTML(blockId) {
-      if (!blockId) return '';
+    function getBlockBadgeHTML(blockId, pkg) {
+      if (!blockId) {
+        if (pkg === 1) {
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-500/15 border border-slate-500/30 text-slate-300 text-[10px] font-bold">Разовая</span>`;
+        }
+        return '';
+      }
       const blk = state.blocks.find(b => b.id === blockId);
       if (!blk) return '';
       const st = getBlockStats(blk);
@@ -534,6 +766,34 @@
         return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold">🎟 Осталось: 1 из ${st.total}</span>`;
       }
       return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[10px] font-bold">🎟 Осталось: ${st.remaining} из ${st.total}</span>`;
+    }
+
+    // Collects unique one-off (разовые) clients from previous entries who don't have an active block in this category
+    function getOneOffClients(category) {
+      const activeBlockNames = new Set(
+        state.blocks
+          .filter(b => b.category === category && getBlockStats(b).remaining > 0)
+          .map(b => (b.client || '').trim().toLowerCase())
+      );
+
+      const map = new Map();
+      // Iterate from newest to oldest so we remember their most recent PT type
+      for (let i = state.entries.length - 1; i >= 0; i--) {
+        const e = state.entries[i];
+        if (e.category !== category) continue;
+        const name = (e.client || '').trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (activeBlockNames.has(key)) continue;
+        if (!map.has(key)) {
+          map.set(key, {
+            client: name,
+            lastPtType: e.ptType || 'pt_swim_60',
+            lastPkg: 1
+          });
+        }
+      }
+      return Array.from(map.values()).sort((a, b) => a.client.localeCompare(b.client, 'ru'));
     }
 
     function getPendingCount() {
@@ -561,7 +821,6 @@
         }
         return { net, effectivePct };
       } else {
-        // Default: threshold (от всей суммы)
         return { net: gross * (effectivePct / 100), effectivePct };
       }
     }
@@ -911,13 +1170,16 @@
 
       return `
         <div class="mb-3.5">
-          <div class="flex items-center justify-between mb-2.5">
-            <h1 class="text-lg font-extrabold text-white tracking-tight flex items-center gap-2">
+          <div class="flex items-center justify-between mb-2.5 gap-2">
+            <h1 class="text-lg font-extrabold text-white tracking-tight flex items-center gap-1.5">
               <span class="text-cyan-400">📅</span> Расписание
             </h1>
-            <button onclick="goToTodayWeek()" class="px-3 py-1.5 rounded-xl bg-[#131c31] border border-[#1e2d4a] text-xs font-semibold text-sky-400 active:scale-95 transition">
-              Сегодня
-            </button>
+            <div class="flex items-center gap-1.5">
+              <div id="sync-badge-slot">${getSyncBadgeHTML()}</div>
+              <button onclick="goToTodayWeek()" class="px-2.5 py-1 rounded-xl bg-[#131c31] border border-[#1e2d4a] text-[11px] font-semibold text-sky-400 active:scale-95 transition">
+                Сегодня
+              </button>
+            </div>
           </div>
           <div class="flex items-center justify-between bg-[#131c31] border border-[#1e2d4a] rounded-2xl p-1.5">
             <button onclick="shiftWeek(-7)" class="w-9 h-9 rounded-xl bg-[#0b1120] text-slate-300 flex items-center justify-center active:scale-90 transition">‹</button>
@@ -934,13 +1196,13 @@
 
     function renderPTCard(item) {
       const ptInfo = state.settings.ptTypes[item.ptType] || { short: 'ПТ' };
-      const blockBadge = getBlockBadgeHTML(item.blockId);
+      const blockBadge = getBlockBadgeHTML(item.blockId, item.pkg);
       return `
         <div class="p-2.5 rounded-xl bg-[#0b1120] border border-[#1e2d4a]">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <div class="text-sm font-bold text-white truncate">${escapeHTML(item.client || 'Без фамилии')}</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">${ptInfo.short} • блок ${item.pkg}</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">${ptInfo.short} • ${item.pkg === 1 ? 'разовая' : `блок ${item.pkg}`}</div>
               ${blockBadge ? `<div class="mt-1.5">${blockBadge}</div>` : ''}
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -961,13 +1223,13 @@
     }
 
     function renderGroupCard(item) {
-      const blockBadge = getBlockBadgeHTML(item.blockId);
+      const blockBadge = getBlockBadgeHTML(item.blockId, item.pkg);
       return `
         <div class="p-2.5 rounded-xl bg-[#0b1120] border border-[#1e2d4a]">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <div class="text-sm font-bold text-white truncate">${escapeHTML(item.client || 'Участник')}</div>
-              <div class="text-[11px] text-slate-400 mt-0.5">Фан-клуб 45 мин • блок ${item.pkg}</div>
+              <div class="text-[11px] text-slate-400 mt-0.5">Фан-клуб 45 мин • ${item.pkg === 1 ? 'разовая' : `блок ${item.pkg}`}</div>
               ${blockBadge ? `<div class="mt-1.5">${blockBadge}</div>` : ''}
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -1075,7 +1337,6 @@
     function adjustBlockRemaining(blockId, deltaRemaining) {
       const blk = state.blocks.find(b => b.id === blockId);
       if (!blk) return;
-      // Increasing remaining means decreasing initialUsed; decreasing remaining means increasing initialUsed
       const st = getBlockStats(blk);
       const newRemaining = st.remaining + deltaRemaining;
       if (newRemaining < 0 || newRemaining > blk.total) return;
@@ -1163,7 +1424,7 @@
             const grCount = list.filter(x => x.category === 'group').length;
             const key = 'deduct_' + name;
             const isOpen = !!state.expandedClients[key];
-            const firstBlockBadge = getBlockBadgeHTML(list.find(x => x.blockId)?.blockId);
+            const firstBlockBadge = getBlockBadgeHTML(list.find(x => x.blockId)?.blockId, list[0]?.pkg);
 
             const parts = [];
             if (ptCount) parts.push(`${ptCount} ПТ`);
@@ -1194,7 +1455,7 @@
                       ${list.map(item => {
                         const label = item.category === 'pt'
                           ? (state.settings.ptTypes[item.ptType]?.short || 'ПТ')
-                          : `Фан-клуб (блок ${item.pkg})`;
+                          : `Фан-клуб (${item.pkg === 1 ? 'разовая' : `блок ${item.pkg}`})`;
                         return `
                           <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-[#0b1120] border border-[#1e2d4a]">
                             <div>
@@ -1399,7 +1660,10 @@
 
       return `
         <div class="mb-3.5">
-          <h1 class="text-lg font-extrabold text-white tracking-tight mb-3">📋 Списание и блоки</h1>
+          <div class="flex items-center justify-between mb-3">
+            <h1 class="text-lg font-extrabold text-white tracking-tight">📋 Списание и блоки</h1>
+            <div id="sync-badge-slot">${getSyncBadgeHTML()}</div>
+          </div>
           <div class="grid grid-cols-3 gap-1 bg-[#131c31] p-1 rounded-2xl border border-[#1e2d4a]">
             <button onclick="setPendingSubTab('deduct')" class="py-2 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1 ${state.pendingSubTab === 'deduct' ? 'bg-amber-500 text-[#0b1120] shadow-md' : 'text-slate-300'}">
               Не снятые <span class="px-1 rounded text-[10px] ${state.pendingSubTab === 'deduct' ? 'bg-[#0b1120]/20 text-[#0b1120]' : 'bg-[#0b1120] text-amber-400'}">${undeducted.length}</span>
@@ -1435,7 +1699,6 @@
       const yearStats = calculateYearStats(year);
       const { t1, t2, p1, p2, p3 } = state.settings.tiers;
 
-      // Progress bar up to t2 (80k) with 40k marker at 50%
       const maxBar = t2;
       const progressPct = Math.min(100, Math.round((stats.realizationGross / maxBar) * 100));
       const t1MarkerPct = Math.round((t1 / maxBar) * 100);
@@ -1452,11 +1715,14 @@
       return `
         <!-- Header & Month Switcher -->
         <div class="mb-3.5">
-          <div class="flex items-center justify-between mb-2.5">
+          <div class="flex items-center justify-between mb-2.5 gap-2">
             <h1 class="text-lg font-extrabold text-white tracking-tight">👤 Мой профиль</h1>
-            <button onclick="openSettingsModal()" class="px-3 py-1.5 rounded-xl bg-[#131c31] border border-[#1e2d4a] text-xs font-semibold text-sky-400 active:scale-95 transition">
-              ⚙️ Прайс и %
-            </button>
+            <div class="flex items-center gap-1.5">
+              <div id="sync-badge-slot">${getSyncBadgeHTML()}</div>
+              <button onclick="openSettingsModal()" class="px-2.5 py-1 rounded-xl bg-[#131c31] border border-[#1e2d4a] text-[11px] font-semibold text-sky-400 active:scale-95 transition">
+                ⚙️ Прайс
+              </button>
+            </div>
           </div>
           <div class="flex items-center justify-between bg-[#131c31] border border-[#1e2d4a] rounded-2xl p-1.5">
             <button onclick="shiftProfileMonth(-1)" class="w-9 h-9 rounded-xl bg-[#0b1120] text-slate-300 flex items-center justify-center active:scale-90 transition">‹</button>
@@ -1561,7 +1827,7 @@
 
         <!-- Backup Controls -->
         <div class="rounded-2xl bg-[#131c31] border border-[#1e2d4a] p-4">
-          <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">Резервная копия</div>
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">Резервная копия и синхронизация</div>
           <div class="grid grid-cols-2 gap-2">
             <button onclick="exportBackupJSON()" class="py-2.5 px-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] text-xs font-semibold text-sky-300 active:scale-95 transition">
               💾 Экспорт JSON
@@ -1575,12 +1841,16 @@
     }
 
     // =========================================================================
-    // 11. ADD ENTRY MODAL LOGIC (WITH ACTIVE BLOCKS PICKER)
+    // 11. ADD ENTRY MODAL LOGIC (ACTIVE BLOCKS + ONE-OFF CLIENTS + PRESERVED SURNAME)
     // =========================================================================
     function openAddModal(isoDate) {
       haptic('light');
       state.modalDate = isoDate;
       state.modalSelectedBlockId = '';
+      state.modalClientInput = '';
+      state.modalGroupClientInput = '';
+      state.modalDeducted = false;
+      state.modalPaid = true;
       const d = parseISODate(isoDate);
       const wdIdx = d.getDay() === 0 ? 6 : d.getDay() - 1;
       document.getElementById('modal-date-label').textContent = `${WEEKDAYS_FULL[wdIdx]}, ${formatShortDate(isoDate)}`;
@@ -1607,14 +1877,41 @@
     }
 
     function selectBlockInAddModal(blockId) {
+      haptic('light');
       state.modalSelectedBlockId = blockId;
       if (blockId) {
         const blk = state.blocks.find(b => b.id === blockId);
         if (blk) {
-          if (blk.category === 'pt' && blk.ptType) state.modalPtType = blk.ptType;
-          if (blk.category === 'pt') state.modalPtPkg = blk.total;
-          if (blk.category === 'group') state.modalGroupPkg = blk.total;
+          if (blk.category === 'pt') {
+            state.modalClientInput = blk.client;
+            if (blk.ptType) state.modalPtType = blk.ptType;
+            state.modalPtPkg = blk.total;
+          } else if (blk.category === 'group') {
+            state.modalGroupClientInput = blk.client;
+            state.modalGroupPkg = blk.total;
+          }
         }
+      } else {
+        if (state.modalCategory === 'pt') state.modalClientInput = '';
+        if (state.modalCategory === 'group') state.modalGroupClientInput = '';
+      }
+      renderAddModalBody();
+    }
+
+    function selectOneOffClientInAddModal(clientName, lastPtType) {
+      haptic('light');
+      state.modalSelectedBlockId = '';
+      if (state.modalCategory === 'pt') {
+        state.modalClientInput = clientName;
+        if (lastPtType && state.settings.ptTypes[lastPtType]) {
+          state.modalPtType = lastPtType;
+        }
+        const curType = state.settings.ptTypes[state.modalPtType] || state.settings.ptTypes.pt_swim_60;
+        const availPkgs = Object.keys(curType.packages).map(Number);
+        state.modalPtPkg = availPkgs.includes(1) ? 1 : availPkgs[0];
+      } else if (state.modalCategory === 'group') {
+        state.modalGroupClientInput = clientName;
+        state.modalGroupPkg = 1;
       }
       renderAddModalBody();
     }
@@ -1624,6 +1921,7 @@
 
       if (state.modalCategory === 'pt') {
         const ptBlocks = state.blocks.filter(b => b.category === 'pt');
+        const oneOffs = getOneOffClients('pt');
         const selectedBlk = state.blocks.find(b => b.id === state.modalSelectedBlockId);
         const ptTypes = state.settings.ptTypes;
         const curType = ptTypes[state.modalPtType] || ptTypes.pt_swim_60;
@@ -1633,27 +1931,37 @@
         if (selectedBlk) {
           autoPrice = selectedBlk.pricePerSession;
         } else {
-          if (!availPkgs.includes(state.modalPtPkg) && state.modalPtPkg !== 'custom') {
+          if (!availPkgs.includes(state.modalPtPkg)) {
             state.modalPtPkg = availPkgs[0];
           }
           const pkgPrice = curType.packages[state.modalPtPkg] || curType.packages[availPkgs[0]];
-          autoPrice = getPerSessionPrice(pkgPrice, typeof state.modalPtPkg === 'number' ? state.modalPtPkg : availPkgs[0]);
+          autoPrice = getPerSessionPrice(pkgPrice, state.modalPtPkg);
         }
 
+        const hasQuickClients = ptBlocks.length > 0 || oneOffs.length > 0;
+
         body.innerHTML = `
-          ${ptBlocks.length ? `
+          ${hasQuickClients ? `
             <div>
-              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Активные блоки ПТ (нажмите для выбора)</label>
-              <div class="flex flex-wrap gap-1.5">
-                <button type="button" onclick="selectBlockInAddModal('')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${!state.modalSelectedBlockId ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
-                  + Новый клиент
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Клиенты (блоки и разовые)</label>
+              <div class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
+                <button type="button" onclick="selectBlockInAddModal('')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${!state.modalSelectedBlockId && !state.modalClientInput ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
+                  + Новый
                 </button>
                 ${ptBlocks.map(b => {
                   const st = getBlockStats(b);
                   const isSel = state.modalSelectedBlockId === b.id;
                   return `
                     <button type="button" onclick="selectBlockInAddModal('${b.id}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-sky-300'}">
-                      ${escapeHTML(b.client)} • ост. ${st.remaining}/${st.total}
+                      ${escapeHTML(b.client)} (${st.remaining}/${st.total})
+                    </button>
+                  `;
+                }).join('')}
+                ${oneOffs.map(c => {
+                  const isSel = !state.modalSelectedBlockId && state.modalClientInput.trim().toLowerCase() === c.client.toLowerCase();
+                  return `
+                    <button type="button" onclick="selectOneOffClientInAddModal('${escapeJS(c.client)}', '${escapeJS(c.lastPtType)}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-amber-400 text-[#0b1120] border-amber-400' : 'bg-[#0b1120] border-[#1e2d4a] text-amber-300/90'}">
+                      ${escapeHTML(c.client)} · разовый
                     </button>
                   `;
                 }).join('')}
@@ -1662,15 +1970,18 @@
           ` : ''}
 
           ${selectedBlk ? `
-            <div class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30">
-              <div class="text-sm font-extrabold text-white">${escapeHTML(selectedBlk.client)}</div>
-              <div class="text-xs text-cyan-300 mt-0.5">${ptTypes[selectedBlk.ptType]?.name || 'ПТ'} • Блок ${selectedBlk.total}</div>
-              <div class="mt-1.5">${getBlockBadgeHTML(selectedBlk.id)}</div>
+            <div class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-sm font-extrabold text-white truncate">${escapeHTML(selectedBlk.client)}</div>
+                <div class="text-xs text-cyan-300 mt-0.5">${ptTypes[selectedBlk.ptType]?.name || 'ПТ'} • Блок ${selectedBlk.total}</div>
+                <div class="mt-1.5">${getBlockBadgeHTML(selectedBlk.id, selectedBlk.total)}</div>
+              </div>
+              <button type="button" onclick="selectBlockInAddModal('')" class="px-2.5 py-1.5 rounded-lg bg-[#0b1120] border border-[#1e2d4a] text-[11px] text-slate-300 font-semibold shrink-0">Сменить</button>
             </div>
           ` : `
             <div>
-              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия нового клиента</label>
-              <input id="inp-pt-client" type="text" placeholder="Например: Смирнов" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия клиента</label>
+              <input id="inp-pt-client" type="text" value="${escapeHTML(state.modalClientInput)}" oninput="state.modalClientInput=this.value;" placeholder="Например: Смирнов" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
             </div>
 
             <div>
@@ -1681,11 +1992,11 @@
             </div>
 
             <div>
-              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Размер блока (создастся автоматически)</label>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Размер блока (1 — разовая, 5+ — создастся блок)</label>
               <div class="grid grid-cols-4 gap-2">
                 ${availPkgs.map(p => `
                   <button type="button" onclick="state.modalPtPkg=${p}; renderAddModalBody();" class="py-2 rounded-xl text-xs font-bold border transition ${state.modalPtPkg === p ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
-                    ${p} зан.
+                    ${p === 1 ? '1 (раз.)' : `${p} зан.`}
                   </button>
                 `).join('')}
               </div>
@@ -1699,37 +2010,48 @@
 
           <div class="grid grid-cols-2 gap-2.5 pt-1">
             <label class="flex items-center gap-2.5 p-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] cursor-pointer">
-              <input id="inp-pt-deducted" type="checkbox" class="w-4 h-4 accent-emerald-500 rounded" />
+              <input id="inp-pt-deducted" type="checkbox" ${state.modalDeducted ? 'checked' : ''} onchange="state.modalDeducted=this.checked" class="w-4 h-4 accent-emerald-500 rounded" />
               <span class="text-xs font-semibold text-slate-200">Уже снято</span>
             </label>
             <label class="flex items-center gap-2.5 p-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] cursor-pointer">
-              <input id="inp-pt-paid" type="checkbox" checked class="w-4 h-4 accent-emerald-500 rounded" />
+              <input id="inp-pt-paid" type="checkbox" ${state.modalPaid ? 'checked' : ''} onchange="state.modalPaid=this.checked" class="w-4 h-4 accent-emerald-500 rounded" />
               <span class="text-xs font-semibold text-slate-200">Оплачено</span>
             </label>
           </div>
         `;
       } else if (state.modalCategory === 'group') {
         const grBlocks = state.blocks.filter(b => b.category === 'group');
+        const oneOffs = getOneOffClients('group');
         const selectedBlk = state.blocks.find(b => b.id === state.modalSelectedBlockId);
         const pkgs = Object.keys(state.settings.groupPackages).map(Number);
         const autoPrice = selectedBlk
           ? selectedBlk.pricePerSession
           : getPerSessionPrice(state.settings.groupPackages[state.modalGroupPkg] || 500, state.modalGroupPkg);
 
+        const hasQuickClients = grBlocks.length > 0 || oneOffs.length > 0;
+
         body.innerHTML = `
-          ${grBlocks.length ? `
+          ${hasQuickClients ? `
             <div>
-              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Активные блоки Фан-клуба</label>
-              <div class="flex flex-wrap gap-1.5">
-                <button type="button" onclick="selectBlockInAddModal('')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${!state.modalSelectedBlockId ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
-                  + Новый участник
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Участники Фан-клуба (блоки и разовые)</label>
+              <div class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
+                <button type="button" onclick="selectBlockInAddModal('')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${!state.modalSelectedBlockId && !state.modalGroupClientInput ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
+                  + Новый
                 </button>
                 ${grBlocks.map(b => {
                   const st = getBlockStats(b);
                   const isSel = state.modalSelectedBlockId === b.id;
                   return `
                     <button type="button" onclick="selectBlockInAddModal('${b.id}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-cyan-500 text-[#0b1120] border-cyan-500' : 'bg-[#0b1120] border-[#1e2d4a] text-cyan-300'}">
-                      ${escapeHTML(b.client)} • ост. ${st.remaining}/${st.total}
+                      ${escapeHTML(b.client)} (${st.remaining}/${st.total})
+                    </button>
+                  `;
+                }).join('')}
+                ${oneOffs.map(c => {
+                  const isSel = !state.modalSelectedBlockId && state.modalGroupClientInput.trim().toLowerCase() === c.client.toLowerCase();
+                  return `
+                    <button type="button" onclick="selectOneOffClientInAddModal('${escapeJS(c.client)}', '')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${isSel ? 'bg-amber-400 text-[#0b1120] border-amber-400' : 'bg-[#0b1120] border-[#1e2d4a] text-amber-300/90'}">
+                      ${escapeHTML(c.client)} · разовый
                     </button>
                   `;
                 }).join('')}
@@ -1738,22 +2060,25 @@
           ` : ''}
 
           ${selectedBlk ? `
-            <div class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30">
-              <div class="text-sm font-extrabold text-white">${escapeHTML(selectedBlk.client)}</div>
-              <div class="text-xs text-cyan-300 mt-0.5">Фан-клуб 45 мин • Блок ${selectedBlk.total}</div>
-              <div class="mt-1.5">${getBlockBadgeHTML(selectedBlk.id)}</div>
+            <div class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-sm font-extrabold text-white truncate">${escapeHTML(selectedBlk.client)}</div>
+                <div class="text-xs text-cyan-300 mt-0.5">Фан-клуб 45 мин • Блок ${selectedBlk.total}</div>
+                <div class="mt-1.5">${getBlockBadgeHTML(selectedBlk.id, selectedBlk.total)}</div>
+              </div>
+              <button type="button" onclick="selectBlockInAddModal('')" class="px-2.5 py-1.5 rounded-lg bg-[#0b1120] border border-[#1e2d4a] text-[11px] text-slate-300 font-semibold shrink-0">Сменить</button>
             </div>
           ` : `
             <div>
               <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия (можно нескольких через запятую)</label>
-              <input id="inp-gr-client" type="text" placeholder="Иванов, Сидоров" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
+              <input id="inp-gr-client" type="text" value="${escapeHTML(state.modalGroupClientInput)}" oninput="state.modalGroupClientInput=this.value;" placeholder="Иванов, Сидоров" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-400 mb-1.5">Тариф Фан-клуб (45 мин, за 1 чел)</label>
               <div class="grid grid-cols-4 gap-2">
                 ${pkgs.map(p => `
                   <button type="button" onclick="state.modalGroupPkg=${p}; renderAddModalBody();" class="py-2 rounded-xl text-xs font-bold border transition ${state.modalGroupPkg === p ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300' : 'bg-[#0b1120] border-[#1e2d4a] text-slate-300'}">
-                    ${p} зан.
+                    ${p === 1 ? '1 (раз.)' : `${p} зан.`}
                   </button>
                 `).join('')}
               </div>
@@ -1767,11 +2092,11 @@
 
           <div class="grid grid-cols-2 gap-2.5 pt-1">
             <label class="flex items-center gap-2.5 p-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] cursor-pointer">
-              <input id="inp-gr-deducted" type="checkbox" class="w-4 h-4 accent-emerald-500 rounded" />
+              <input id="inp-gr-deducted" type="checkbox" ${state.modalDeducted ? 'checked' : ''} onchange="state.modalDeducted=this.checked" class="w-4 h-4 accent-emerald-500 rounded" />
               <span class="text-xs font-semibold text-slate-200">Уже снято</span>
             </label>
             <label class="flex items-center gap-2.5 p-3 rounded-xl bg-[#0b1120] border border-[#1e2d4a] cursor-pointer">
-              <input id="inp-gr-paid" type="checkbox" checked class="w-4 h-4 accent-emerald-500 rounded" />
+              <input id="inp-gr-paid" type="checkbox" ${state.modalPaid ? 'checked' : ''} onchange="state.modalPaid=this.checked" class="w-4 h-4 accent-emerald-500 rounded" />
               <span class="text-xs font-semibold text-slate-200">Оплачено</span>
             </label>
           </div>
@@ -1781,10 +2106,10 @@
         body.innerHTML = `
           <div>
             <label class="block text-xs font-semibold text-slate-400 mb-1.5">Часы дежурства (${rate}₽/час чистыми)</label>
-            <input id="inp-duty-hours" type="number" step="0.5" min="0.5" value="2" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-base font-bold text-white focus:outline-none focus:border-cyan-500" />
-            <div class="grid grid-cols-5 gap-1.5 mt-2.5">
-              ${[1, 1.5, 2, 3, 4].map(h => `
-                <button type="button" onclick="document.getElementById('inp-duty-hours').value=${h}" class="py-2 rounded-xl bg-[#0b1120] border border-[#1e2d4a] text-xs font-bold text-sky-300 active:scale-95 transition">${h} ч</button>
+            <input id="inp-duty-hours" type="number" step="0.5" min="0.5" value="4" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-base font-bold text-white focus:outline-none focus:border-cyan-500" />
+            <div class="grid grid-cols-4 gap-2 mt-2.5">
+              ${[1, 4, 5, 7].map(h => `
+                <button type="button" onclick="document.getElementById('inp-duty-hours').value=${h}; haptic('light');" class="py-2.5 rounded-xl bg-[#0b1120] border border-[#1e2d4a] hover:border-cyan-500/50 text-xs font-extrabold text-sky-300 active:scale-95 transition">${h} ч</button>
               `).join('')}
             </div>
           </div>
@@ -1838,12 +2163,12 @@
           ptType = blk.ptType;
           pkg = blk.total;
         } else {
-          client = (document.getElementById('inp-pt-client').value || '').trim();
+          const inpEl = document.getElementById('inp-pt-client');
+          client = (inpEl ? inpEl.value : state.modalClientInput || '').trim();
           if (!client) {
             showToast('Введите фамилию клиента', 'error');
             return;
           }
-          // Auto-create block for new client if pkg > 1
           if (pkg > 1) {
             const newBlk = {
               id: uid(),
@@ -1877,7 +2202,8 @@
             pkg: blk.total, price, deducted, paid
           });
         } else {
-          const rawClients = (document.getElementById('inp-gr-client').value || '').trim();
+          const inpEl = document.getElementById('inp-gr-client');
+          const rawClients = (inpEl ? inpEl.value : state.modalGroupClientInput || '').trim();
           if (!rawClients) {
             showToast('Введите фамилию участника', 'error');
             return;
@@ -1976,7 +2302,7 @@
 
         <div>
           <label class="block text-xs font-semibold text-slate-400 mb-1.5">Фамилия клиента</label>
-          <input id="blk-client" type="text" value="${escapeHTML(state.blockModalClientPreset)}" placeholder="Например: Кузнецов" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
+          <input id="blk-client" type="text" value="${escapeHTML(state.blockModalClientPreset)}" oninput="state.blockModalClientPreset=this.value;" placeholder="Например: Кузнецов" class="w-full rounded-xl bg-[#0b1120] border border-[#1e2d4a] px-3.5 py-3 text-sm text-white focus:outline-none focus:border-cyan-500" />
         </div>
 
         ${isPt ? `
@@ -2112,7 +2438,7 @@
 
         <div class="pt-3 border-t border-[#1e2d4a]">
           <button type="button" onclick="clearAllData()" class="w-full py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold active:scale-95 transition">
-            🗑 Очистить все данные
+            🗑 Очистить все данные (локально и в облаке)
           </button>
         </div>
       `;
@@ -2153,7 +2479,7 @@
       closeSettingsModal();
       openConfirmModal(
         'Очистить все данные?',
-        'Все тренировки, блоки клиентов и статистика будут полностью удалены. Настройки прайса сохранятся.',
+        'Все тренировки, блоки клиентов и статистика будут удалены на этом устройстве и в облаке Telegram. Настройки прайса сохранятся.',
         () => {
           state.entries = [];
           state.blocks = [];
@@ -2169,7 +2495,7 @@
     }
 
     function exportBackupJSON() {
-      const json = JSON.stringify({ settings: state.settings, blocks: state.blocks, entries: state.entries }, null, 2);
+      const json = JSON.stringify(buildPayload(), null, 2);
       const ta = document.createElement('textarea');
       ta.value = json;
       ta.style.position = 'fixed';
@@ -2206,12 +2532,12 @@
         state.entries = parsed.entries;
         state.blocks = Array.isArray(parsed.blocks) ? parsed.blocks : [];
         if (parsed.settings) {
-          state.settings = Object.assign(getDefaultSettings(), parsed.settings);
+          state.settings = mergeSettings(parsed.settings);
         }
         saveState();
         closeImportModal();
         haptic('success');
-        showToast('Данные успешно восстановлены!', 'success');
+        showToast('Данные восстановлены и отправлены в облако!', 'success');
         render();
       } catch (e) {
         showToast('Ошибка формата JSON', 'error');
@@ -2232,8 +2558,9 @@
     }
 
     window.addEventListener('DOMContentLoaded', () => {
-      loadState();
+      loadLocalState();
       render();
+      syncWithCloud(false);
     });
   </script>
 </body>

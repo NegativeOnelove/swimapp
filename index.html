@@ -270,7 +270,7 @@
     // =========================================================================
     // 2. DEFAULT PRICE LIST & SETTINGS
     // =========================================================================
-    const STORAGE_KEY = 'swimcoach_app_v2';
+    const STORAGE_KEY = 'swim_coach_data_v3';
 
     function getDefaultSettings() {
       return {
@@ -423,90 +423,6 @@
       blockModalClientPreset: ''
     };
 
-    function createDemoData() {
-      const now = new Date();
-      const mon = getMondayOfWeek(now);
-      const d0 = toISODate(mon);
-      const d1 = toISODate(addDays(mon, 1));
-      const dToday = toISODate(now);
-      // One entry in previous month to showcase "All-time earnings"
-      const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 15);
-      const dPrev = toISODate(prevMonthDate);
-
-      const b1 = {
-        id: 'demo_blk_1',
-        client: 'Иванов',
-        category: 'pt',
-        ptType: 'pt_swim_60',
-        total: 10,
-        initialUsed: 2,
-        pricePerSession: 1480,
-        createdAt: dPrev,
-        isDemo: true
-      };
-      const b2 = {
-        id: 'demo_blk_2',
-        client: 'Петрова',
-        category: 'pt',
-        ptType: 'pt_kids_45',
-        total: 5,
-        initialUsed: 3,
-        pricePerSession: 1240,
-        createdAt: d0,
-        isDemo: true
-      };
-      const b3 = {
-        id: 'demo_blk_3',
-        client: 'Сидоров',
-        category: 'group',
-        ptType: null,
-        total: 8,
-        initialUsed: 4,
-        pricePerSession: 437.5,
-        createdAt: d0,
-        isDemo: true
-      };
-
-      const entries = [
-        // Previous month (for all-time stats demo)
-        {
-          id: uid(), date: dPrev, category: 'pt', client: 'Иванов', blockId: b1.id,
-          ptType: 'pt_swim_60', pkg: 10, price: 1480, deducted: true, paid: true, isDemo: true
-        },
-        {
-          id: uid(), date: dPrev, category: 'fixed', fixedType: 'aqua',
-          qty: 2, price: 1000, deducted: true, paid: true, isDemo: true
-        },
-        // Current week
-        {
-          id: uid(), date: d0, category: 'pt', client: 'Иванов', blockId: b1.id,
-          ptType: 'pt_swim_60', pkg: 10, price: 1480, deducted: true, paid: true, isDemo: true
-        },
-        {
-          id: uid(), date: d1, category: 'fixed', fixedType: 'smart',
-          qty: 1, price: 500, deducted: true, paid: true, isDemo: true
-        },
-        {
-          id: uid(), date: dToday, category: 'pt', client: 'Иванов', blockId: b1.id,
-          ptType: 'pt_swim_60', pkg: 10, price: 1480, deducted: false, paid: true, isDemo: true
-        },
-        {
-          id: uid(), date: dToday, category: 'pt', client: 'Петрова', blockId: b2.id,
-          ptType: 'pt_kids_45', pkg: 5, price: 1240, deducted: false, paid: false, isDemo: true
-        },
-        {
-          id: uid(), date: dToday, category: 'group', client: 'Сидоров', blockId: b3.id,
-          pkg: 8, price: 437.5, deducted: false, paid: true, isDemo: true
-        },
-        {
-          id: uid(), date: dToday, category: 'duty', hours: 3,
-          price: 195, deducted: false, paid: true, isDemo: true
-        }
-      ];
-
-      return { blocks: [b1, b2, b3], entries };
-    }
-
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
@@ -525,10 +441,9 @@
       } catch (e) {
         console.error('Failed to load state:', e);
       }
-      // First launch: seed demo data
-      const demo = createDemoData();
-      state.blocks = demo.blocks;
-      state.entries = demo.entries;
+      // First launch: completely clean state (no demo data)
+      state.blocks = [];
+      state.entries = [];
       saveState();
     }
 
@@ -574,8 +489,9 @@
       okBtn.className = `py-3 rounded-2xl ${okColor} text-white font-bold text-sm active:scale-95 transition`;
       confirmCallback = onConfirm;
       okBtn.onclick = () => {
+        const cb = confirmCallback;
         closeConfirmModal();
-        if (confirmCallback) confirmCallback();
+        if (cb) cb();
       };
       document.getElementById('confirm-modal').classList.remove('hidden');
     }
@@ -1029,7 +945,7 @@
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               <span class="text-sm font-extrabold text-sky-400">${formatMoney(item.price)}</span>
-              <button onclick="deleteEntry('${item.id}')" class="text-slate-500 hover:text-rose-400 p-1 text-xs">✕</button>
+              <button type="button" onclick="event.stopPropagation(); deleteEntry('${item.id}')" class="w-7 h-7 rounded-lg bg-[#131c31] border border-[#1e2d4a] text-slate-400 hover:text-rose-400 hover:border-rose-500/40 flex items-center justify-center text-xs active:scale-90 transition" title="Удалить">✕</button>
             </div>
           </div>
           <div class="grid grid-cols-2 gap-1.5 mt-2.5">
@@ -1056,7 +972,7 @@
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               <span class="text-sm font-extrabold text-cyan-400">${formatMoney(item.price)}</span>
-              <button onclick="deleteEntry('${item.id}')" class="text-slate-500 hover:text-rose-400 p-1 text-xs">✕</button>
+              <button type="button" onclick="event.stopPropagation(); deleteEntry('${item.id}')" class="w-7 h-7 rounded-lg bg-[#131c31] border border-[#1e2d4a] text-slate-400 hover:text-rose-400 hover:border-rose-500/40 flex items-center justify-center text-xs active:scale-90 transition" title="Удалить">✕</button>
             </div>
           </div>
           <div class="grid grid-cols-2 gap-1.5 mt-2.5">
@@ -1084,7 +1000,7 @@
             <button onclick="toggleEntryField('${item.id}', 'deducted')" class="py-1.5 px-3 rounded-lg text-[11px] font-bold border transition active:scale-95 ${item.deducted ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'}">
               ${item.deducted ? '✓ Снято' : '⏳ Не снято'}
             </button>
-            <button onclick="deleteEntry('${item.id}')" class="text-slate-500 hover:text-rose-400 p-1 text-xs">✕</button>
+            <button type="button" onclick="event.stopPropagation(); deleteEntry('${item.id}')" class="w-7 h-7 rounded-lg bg-[#131c31] border border-[#1e2d4a] text-slate-400 hover:text-rose-400 hover:border-rose-500/40 flex items-center justify-center text-xs active:scale-90 transition" title="Удалить">✕</button>
           </div>
         </div>
       `;
@@ -1103,7 +1019,7 @@
           </div>
           <div class="flex items-center gap-2">
             <span class="text-xs font-extrabold text-emerald-400">+${formatMoney(sum)}</span>
-            <button onclick="deleteEntry('${item.id}')" class="text-slate-500 hover:text-rose-400 text-xs px-1">✕</button>
+            <button type="button" onclick="event.stopPropagation(); deleteEntry('${item.id}')" class="w-7 h-7 rounded-lg bg-[#131c31] border border-[#1e2d4a] text-slate-400 hover:text-rose-400 hover:border-rose-500/40 flex items-center justify-center text-xs active:scale-90 transition" title="Удалить">✕</button>
           </div>
         </div>
       `;
@@ -1449,7 +1365,7 @@
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
                     <span class="text-xs font-extrabold ${badgeClass}">Осталось ${st.remaining} из ${st.total}</span>
-                    <button onclick="deleteBlock('${blk.id}')" class="text-slate-500 hover:text-rose-400 text-xs p-1">✕</button>
+                    <button type="button" onclick="event.stopPropagation(); deleteBlock('${blk.id}')" class="w-7 h-7 rounded-lg bg-[#0b1120] border border-[#1e2d4a] text-slate-400 hover:text-rose-400 hover:border-rose-500/40 flex items-center justify-center text-xs active:scale-90 transition" title="Удалить блок">✕</button>
                   </div>
                 </div>
 
@@ -2137,7 +2053,6 @@
       haptic('light');
       const s = state.settings;
       const t = s.tiers;
-      const hasDemo = state.entries.some(e => e.isDemo) || state.blocks.some(b => b.isDemo);
       const body = document.getElementById('settings-modal-body');
 
       body.innerHTML = `
@@ -2195,13 +2110,11 @@
           </div>
         </div>
 
-        ${hasDemo ? `
-          <div class="pt-3 border-t border-[#1e2d4a]">
-            <button type="button" onclick="clearDemoData()" class="w-full py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold active:scale-95 transition">
-              🗑 Очистить демо-данные
-            </button>
-          </div>
-        ` : ''}
+        <div class="pt-3 border-t border-[#1e2d4a]">
+          <button type="button" onclick="clearAllData()" class="w-full py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold active:scale-95 transition">
+            🗑 Очистить все данные
+          </button>
+        </div>
       `;
       document.getElementById('settings-modal').classList.remove('hidden');
     }
@@ -2236,21 +2149,22 @@
       showToast('Настройки сброшены по умолчанию', 'info');
     }
 
-    function clearDemoData() {
+    function clearAllData() {
       closeSettingsModal();
       openConfirmModal(
-        'Очистить демо-данные?',
-        'Все тестовые записи и демо-блоки будут удалены. Ваши собственные данные останутся.',
+        'Очистить все данные?',
+        'Все тренировки, блоки клиентов и статистика будут полностью удалены. Настройки прайса сохранятся.',
         () => {
-          state.entries = state.entries.filter(e => !e.isDemo);
-          state.blocks = state.blocks.filter(b => !b.isDemo);
+          state.entries = [];
+          state.blocks = [];
+          state.recentlyDeductedIds = [];
           saveState();
-          haptic('success');
-          showToast('Демо-данные очищены', 'success');
+          haptic('warning');
+          showToast('Все данные очищены', 'success');
           render();
         },
-        'Очистить',
-        'bg-amber-500'
+        'Очистить всё',
+        'bg-rose-500'
       );
     }
 
